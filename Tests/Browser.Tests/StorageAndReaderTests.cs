@@ -143,6 +143,22 @@ public class StorageAndReaderTests : IDisposable
         Assert.Contains("https://example.com/photo.jpg", html);
     }
 
+    [Fact]
+    public void SqliteDatabase_RecoversCleanlyFromCorruptedFile()
+    {
+        var corruptPath = Path.Combine(_tempDir, "corrupt_mew.db");
+        File.WriteAllText(corruptPath, "THIS IS NOT A VALID SQLITE FILE!!!");
+
+        var recoveredDb = new SqliteDatabase(corruptPath);
+        recoveredDb.EnsureSchema();
+
+        Assert.True(recoveredDb.WasDatabaseRecovered);
+        var store = new BookmarkStore(recoveredDb);
+        store.Upsert("Recovered", "https://example.com");
+        Assert.Single(store.GetAll());
+        Assert.NotEmpty(Directory.GetFiles(_tempDir, "corrupt_mew.db.corrupt.*"));
+    }
+
     public void Dispose()
     {
         try

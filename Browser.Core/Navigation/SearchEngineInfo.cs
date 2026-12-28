@@ -57,9 +57,11 @@ public static class SearchEngineRegistry
     {
         if (string.Equals(id, "custom", StringComparison.OrdinalIgnoreCase) &&
             !string.IsNullOrWhiteSpace(customTemplate) &&
-            customTemplate.Contains("{query}", StringComparison.Ordinal))
+            customTemplate.Contains("{query}", StringComparison.Ordinal) &&
+            (customTemplate.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+             customTemplate.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
         {
-            return new SearchEngineInfo("custom", "Custom", customTemplate, "");
+            return new SearchEngineInfo("custom", "Custom", customTemplate.Trim(), "");
         }
 
         return BuiltInEngines.FirstOrDefault(e =>

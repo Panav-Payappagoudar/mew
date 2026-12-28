@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Browser.AdBlocking;
 using Browser.BrowserEngine;
@@ -52,12 +53,16 @@ public sealed partial class MainWindow : Window
     private readonly ILogger<MainWindow> _logger;
     private readonly Dictionary<Guid, WebView2TabHost> _tabHosts = new();
 
+    private readonly SemaphoreSlim _dialogGate = new(1, 1);
     private WebView2? _readerWebView;
     private ExtractedArticle? _currentReaderArticle;
     private bool _isAddressBoxFocused;
     private bool _isDraggingSplitter;
     private double _splitterStartPos;
     private double _splitterStartRatio;
+    private bool _isClosed;
+    private bool _privateCleanupCompleted;
+    private bool _dpiHooked;
 
     public MainWindowViewModel ViewModel { get; }
 
@@ -126,6 +131,19 @@ public sealed partial class MainWindow : Window
 
         ApplyTheme(_settings.Theme);
         TitleBarGrid.SizeChanged += (_, _) => UpdateTitleBarPassthroughRegions();
+        RootGrid.Loaded += (_, _) =>
+        {
+            if (!_dpiHooked && Content?.XamlRoot is { } root)
+            {
+                _dpiHooked = true;
+                root.Changed += (_, _) => UpdateTitleBarPassthroughRegions();
+                UpdateTitleBarPassthroughRegions();
+            }
+        };
+        if (AppWindow is { } appWin)
+        {
+            appWin.Closing += OnAppWindowClosing;
+        }
         Closed += OnWindowClosed;
 
         ViewModel.Sidebar.RefreshSpaces();
@@ -177,6 +195,8 @@ public sealed partial class MainWindow : Window
     public int LiveWebViewCount => _tabHosts.Count;
     public TabLifecycleCoordinator LifecycleCoordinator => _lifecycleCoordinator;
     public ProcessMemoryProfiler MemoryProfiler => _memoryProfiler;
+    public DownloadManagerService DownloadManager => _downloadManager;
+    public IWebView2EnvironmentService EnvironmentService => _environmentService;
 
     private void ConfigureWindowChrome()
     {
@@ -540,6 +560,7 @@ public sealed partial class MainWindow : Window
 
     private async Task NavigateTabAsync(Guid tabId, string url)
     {
+        if (_isClosed) return;
         var tab = ViewModel.TabManager.Tabs.FirstOrDefault(t => t.Id == tabId);
         if (tab is null) return;
 
@@ -553,6 +574,7 @@ public sealed partial class MainWindow : Window
         tab.LifecycleState = TabLifecycleState.Active;
         ApplySplitLayout();
         await host.NavigateAsync(url, restoreScroll);
+        if (_isClosed) return;
         _lifecycleCoordinator.SyncTimerState();
         _sessionContext.SessionPersistence?.ScheduleSave();
     }
@@ -655,6 +677,11 @@ public sealed partial class MainWindow : Window
         if (tab is null) return;
 
         bool wasLoading = tab.IsLoading;
+        if (!wasLoading && host.IsLoading)
+        {
+            tab.LastErrorText = null;
+        }
+
         tab.Url = string.IsNullOrWhiteSpace(host.CurrentUrl) ? tab.Url : host.CurrentUrl;
         tab.Title = string.IsNullOrWhiteSpace(host.Title) ? "New Tab" : host.Title;
         tab.IsLoading = host.IsLoading;
@@ -963,18 +990,40 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void OnWindowClosed(object sender, WindowEventArgs args)
+    private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        if (!_sessionContext.IsPrivateWindow || _privateCleanupCompleted)
+        {
+            return;
+        }
+
+        args.Cancel = true;
+        _privateCleanupCompleted = true;
+        _isClosed = true;
+        _downloadManager.CancelInProgressDownloads();
+
+        try
+        {
+            var anyCore = _tabHosts.Values.Select(h => h.Core).FirstOrDefault(c => c is not null);
+            await Task.WhenAny(_privacyService.DisposePrivateProfileAsync(anyCore), Task.Delay(1500));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Error during private window cleanup on closing");
+        }
+        finally
+        {
+            Close();
+        }
+    }
+
+    private void OnWindowClosed(object sender, WindowEventArgs args)
+    {
+        _isClosed = true;
         _sessionContext.SessionPersistence?.SaveNow();
         _sessionContext.SessionPersistence?.Dispose();
         _lifecycleCoordinator.Dispose();
         _readerWebView?.Close();
-
-        if (_sessionContext.IsPrivateWindow)
-        {
-            var anyCore = _tabHosts.Values.Select(h => h.Core).FirstOrDefault(c => c is not null);
-            await _privacyService.DisposePrivateProfileAsync(anyCore);
-        }
 
         foreach (var host in _tabHosts.Values)
         {
@@ -1000,99 +1049,146 @@ public sealed partial class MainWindow : Window
 
     private async Task ShowPerformanceDialogAsync()
     {
-        if (Content?.XamlRoot is null) return;
-        var dialog = new PerformanceDialog(_memoryProfiler, _lifecycleCoordinator, () => _tabHosts.Count)
+        if (_isClosed || Content?.XamlRoot is null || !await _dialogGate.WaitAsync(0)) return;
+        try
         {
-            XamlRoot = Content.XamlRoot,
-            RequestedTheme = RootGrid.RequestedTheme
-        };
-        await dialog.ShowAsync();
+            var dialog = new PerformanceDialog(_memoryProfiler, _lifecycleCoordinator, () => _tabHosts.Count)
+            {
+                XamlRoot = Content.XamlRoot,
+                RequestedTheme = RootGrid.RequestedTheme
+            };
+            await dialog.ShowAsync();
+        }
+        finally
+        {
+            _dialogGate.Release();
+        }
     }
 
     private async Task ShowLibraryDialogAsync(string section)
     {
-        if (Content?.XamlRoot is null) return;
-        var dialog = new LibraryDialog(
-            _bookmarkStore,
-            _historyStore,
-            _downloadManager,
-            async url =>
-            {
-                var created = ViewModel.TabManager.CreateTab(url: url, title: url, activate: true, isPrivate: _sessionContext.IsPrivateWindow);
-                await NavigateTabAsync(created.Id, url);
-            },
-            section)
+        if (_isClosed || Content?.XamlRoot is null || !await _dialogGate.WaitAsync(0)) return;
+        try
         {
-            XamlRoot = Content.XamlRoot,
-            RequestedTheme = RootGrid.RequestedTheme
-        };
-        await dialog.ShowAsync();
-        ViewModel.RefreshQuickPins();
+            var dialog = new LibraryDialog(
+                _bookmarkStore,
+                _historyStore,
+                _downloadManager,
+                async url =>
+                {
+                    var created = ViewModel.TabManager.CreateTab(url: url, title: url, activate: true, isPrivate: _sessionContext.IsPrivateWindow);
+                    await NavigateTabAsync(created.Id, url);
+                },
+                section)
+            {
+                XamlRoot = Content.XamlRoot,
+                RequestedTheme = RootGrid.RequestedTheme
+            };
+            await dialog.ShowAsync();
+            ViewModel.RefreshQuickPins();
+        }
+        finally
+        {
+            _dialogGate.Release();
+        }
     }
 
     private async Task ShowPrivacyDialogAsync()
     {
-        if (Content?.XamlRoot is null) return;
-        var tab = ViewModel.FocusedTargetTab;
-        WebView2TabHost? host = null;
-        if (tab is not null)
+        if (_isClosed || Content?.XamlRoot is null || !await _dialogGate.WaitAsync(0)) return;
+        try
         {
-            _tabHosts.TryGetValue(tab.Id, out host);
-        }
+            var tab = ViewModel.FocusedTargetTab;
+            WebView2TabHost? host = null;
+            if (tab is not null)
+            {
+                _tabHosts.TryGetValue(tab.Id, out host);
+            }
 
-        var dialog = new PrivacyDialog(
-            _settings,
-            _settingsStore,
-            _filterEngine,
-            _filterUpdater,
-            _adBlockStore,
-            _permissionStore,
-            _privacyService,
-            host?.Core,
-            tab?.Url,
-            host?.BlockedRequestCount ?? 0)
+            var dialog = new PrivacyDialog(
+                _settings,
+                _settingsStore,
+                _filterEngine,
+                _filterUpdater,
+                _adBlockStore,
+                _permissionStore,
+                _privacyService,
+                host?.Core,
+                tab?.Url,
+                host?.BlockedRequestCount ?? 0)
+            {
+                XamlRoot = Content.XamlRoot,
+                RequestedTheme = RootGrid.RequestedTheme
+            };
+            await dialog.ShowAsync();
+            ViewModel.RefreshSiteShieldState(tab, host);
+            ViewModel.RefreshQuickPins();
+        }
+        finally
         {
-            XamlRoot = Content.XamlRoot,
-            RequestedTheme = RootGrid.RequestedTheme
-        };
-        await dialog.ShowAsync();
-        ViewModel.RefreshSiteShieldState(tab, host);
-        ViewModel.RefreshQuickPins();
+            _dialogGate.Release();
+        }
     }
 
     private async Task ShowSettingsDialogAsync()
     {
-        if (Content?.XamlRoot is null) return;
-        var dialog = new SettingsDialog(_settings)
+        if (_isClosed || Content?.XamlRoot is null || !await _dialogGate.WaitAsync(0)) return;
+        try
         {
-            XamlRoot = Content.XamlRoot,
-            RequestedTheme = RootGrid.RequestedTheme
-        };
+            var dialog = new SettingsDialog(_settings)
+            {
+                XamlRoot = Content.XamlRoot,
+                RequestedTheme = RootGrid.RequestedTheme
+            };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            {
+                await _settingsStore.SaveAsync(_settings);
+                ApplyTheme(_settings.Theme);
+                _lifecycleCoordinator.SyncTimerState();
+            }
+        }
+        finally
         {
-            await _settingsStore.SaveAsync(_settings);
-            ApplyTheme(_settings.Theme);
-            _lifecycleCoordinator.SyncTimerState();
+            _dialogGate.Release();
         }
     }
 
+    private static readonly HashSet<string> BlockedExternalSchemes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "file", "ms-msdt", "search-ms", "shell", "smb", "jnlp", "hta", "javascript", "vbscript", "data"
+    };
+
     private async Task PromptExternalUriAsync(string externalUri)
     {
-        if (Content?.XamlRoot is null || !Uri.TryCreate(externalUri, UriKind.Absolute, out var uri)) return;
-        var dialog = new ContentDialog
+        if (_isClosed || Content?.XamlRoot is null || !Uri.TryCreate(externalUri, UriKind.Absolute, out var uri)) return;
+        if (BlockedExternalSchemes.Contains(uri.Scheme))
         {
-            Title = "Open external link?",
-            Content = $"Allow this site to open \"{uri.Scheme}:\" link?\n{externalUri}",
-            PrimaryButtonText = "Open",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Close,
-            XamlRoot = Content.XamlRoot,
-            RequestedTheme = RootGrid.RequestedTheme
-        };
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            _logger.LogWarning("Blocked potentially unsafe external scheme launch attempt: {Scheme}", uri.Scheme);
+            return;
+        }
+
+        if (!await _dialogGate.WaitAsync(0)) return;
+        try
         {
-            await Launcher.LaunchUriAsync(uri);
+            var dialog = new ContentDialog
+            {
+                Title = "Open external link?",
+                Content = $"Allow this site to open \"{uri.Scheme}:\" link?\n{externalUri}",
+                PrimaryButtonText = "Open",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = Content.XamlRoot,
+                RequestedTheme = RootGrid.RequestedTheme
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            {
+                await Launcher.LaunchUriAsync(uri);
+            }
+        }
+        finally
+        {
+            _dialogGate.Release();
         }
     }
 

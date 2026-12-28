@@ -316,6 +316,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
         IsSuggestionsOpen = false;
         if (suggestion.Kind == SuggestionKind.OpenTab && suggestion.TabId is { } tid)
         {
+            if (TabManager.Tabs.FirstOrDefault(t => t.Id == tid) is { } tab &&
+                tab.SpaceId != TabManager.ActiveSpaceId)
+            {
+                _workspaceManager.SwitchSpace(tab.SpaceId);
+            }
             TabManager.SelectTab(tid);
             return;
         }

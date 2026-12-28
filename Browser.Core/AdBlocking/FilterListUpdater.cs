@@ -60,7 +60,25 @@ public sealed class FilterListUpdater
 
     public async Task<int> UpdateFilterListAsync(string sourceUrl, CancellationToken cancellationToken = default)
     {
-        var content = await SharedHttpClient.GetStringAsync(sourceUrl, cancellationToken);
+        if (!Uri.TryCreate(sourceUrl, UriKind.Absolute, out var uri) ||
+            !uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Filter list URLs must use HTTPS.", nameof(sourceUrl));
+        }
+
+        using var resp = await SharedHttpClient.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        resp.EnsureSuccessStatusCode();
+        if (resp.Content.Headers.ContentLength > 10 * 1024 * 1024)
+        {
+            throw new InvalidOperationException("Filter list exceeds maximum 10 MB size limit.");
+        }
+
+        var content = await resp.Content.ReadAsStringAsync(cancellationToken);
+        if (content.Length > 10 * 1024 * 1024)
+        {
+            throw new InvalidOperationException("Filter list exceeds maximum 10 MB size limit.");
+        }
+
         var lines = content.Split('\n');
         var parsed = EasyListParser.Parse(lines);
 

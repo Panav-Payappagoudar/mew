@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
 using System.Threading.Tasks;
 using Browser.Core.Core;
 using Browser.Core.Storage;
@@ -28,6 +29,7 @@ public sealed class PrivacyService
     private readonly SitePermissionStore _permissionStore;
     private readonly FaviconCacheService _faviconCache;
     private readonly ILogger<PrivacyService> _logger;
+    private readonly SemaphoreSlim _promptLock = new(1, 1);
 
     public PrivacyService(
         BrowserSettings settings,
@@ -97,10 +99,11 @@ public sealed class PrivacyService
             return;
         }
 
-        // Prompt user cleanly using deferral
+        // Prompt user cleanly using deferral (serialized so overlapping prompts never crash WinUI ContentDialog)
         var deferral = args.GetDeferral();
         dispatcher.TryEnqueue(async () =>
         {
+            await _promptLock.WaitAsync();
             try
             {
                 var root = xamlRootProvider();
@@ -151,6 +154,7 @@ public sealed class PrivacyService
             }
             finally
             {
+                _promptLock.Release();
                 deferral.Complete();
             }
         });

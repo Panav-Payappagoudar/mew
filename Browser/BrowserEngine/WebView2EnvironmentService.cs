@@ -42,8 +42,8 @@ public sealed class WebView2EnvironmentService : IWebView2EnvironmentService
             var options = new CoreWebView2EnvironmentOptions
             {
                 AllowSingleSignOnUsingOSPrimaryAccount = true,
-                // Keep Chromium resource footprint restrained: disable unused heavy features where safe
-                AdditionalBrowserArguments = "--disable-features=msSmartScreenProtection,TranslateUI --autoplay-policy=user-gesture-required"
+                // Keep SmartScreen enabled for security; trim only non-essential UI surfaces
+                AdditionalBrowserArguments = "--disable-features=TranslateUI --autoplay-policy=user-gesture-required"
             };
 
             _logger.LogInformation("Initializing shared CoreWebView2Environment at {Path}", _paths.WebView2UserDataDirectory);
@@ -58,5 +58,10 @@ public sealed class WebView2EnvironmentService : IWebView2EnvironmentService
         {
             _initLock.Release();
         }
+    }
+
+    public void InvalidateEnvironment()
+    {
+        _environment = null;
     }
 }

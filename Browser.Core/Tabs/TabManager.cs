@@ -445,6 +445,19 @@ public sealed class TabManager : ITabManager
         TabsChanged?.Invoke();
     }
 
+    public void RemoveSpaceTabsAndGroups(Guid spaceId)
+    {
+        var tabsToRemove = _tabs.Where(t => t.SpaceId == spaceId).ToList();
+        foreach (var tab in tabsToRemove)
+        {
+            TabClosing?.Invoke(tab);
+            _tabs.Remove(tab);
+        }
+
+        _groups.RemoveAll(g => g.SpaceId == spaceId);
+        TabsChanged?.Invoke();
+    }
+
     public void SwitchSpace(Guid spaceId, Guid? preferredActiveTabId = null)
     {
         ActiveSpaceId = spaceId;

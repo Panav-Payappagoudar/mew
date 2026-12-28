@@ -118,11 +118,7 @@ public sealed class WorkspaceManager
             SwitchSpace(fallback.Id);
         }
 
-        foreach (var tab in _tabManager.GetTabsForSpace(spaceId).ToList())
-        {
-            _tabManager.CloseTab(tab.Id);
-        }
-
+        _tabManager.RemoveSpaceTabsAndGroups(spaceId);
         _spaces.Remove(target);
         for (int i = 0; i < _spaces.Count; i++)
         {

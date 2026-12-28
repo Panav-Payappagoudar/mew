@@ -118,7 +118,8 @@
                             CornerRadius="4"
                             Background="Transparent"
                             BorderThickness="0"
-                            ToolTipService.ToolTip="Site Security &amp; Tracker Blocking">
+                            ToolTipService.ToolTip="Site Security &amp; Tracker Blocking"
+                            AutomationProperties.Name="Site Security and Tracker Blocking">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <FontIcon Glyph="&#xE83D;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                                 <TextBlock
@@ -186,6 +187,7 @@
                             FontSize="13"
                             Padding="2,4,8,4"
                             VerticalAlignment="Center"
+                            AutomationProperties.Name="Address and search bar"
                             KeyDown="AddressBox_KeyDown"
                             TextChanged="AddressBox_TextChanged"
                             GotFocus="AddressBox_GotFocus"
@@ -219,7 +221,8 @@
                             BorderThickness="0"
                             Command="{x:Bind ViewModel.ToggleReaderModeCommand}"
                             Visibility="{x:Bind ViewModel.CanShowPageTools, Mode=OneWay}"
-                            ToolTipService.ToolTip="Reader Mode (Ctrl+Alt+R)">
+                            ToolTipService.ToolTip="Reader Mode (Ctrl+Alt+R)"
+                            AutomationProperties.Name="Reader Mode">
                             <FontIcon Glyph="&#xE736;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                         </Button>
 
@@ -234,7 +237,8 @@
                             BorderThickness="0"
                             Command="{x:Bind ViewModel.ToggleBookmarkCommand}"
                             Visibility="{x:Bind ViewModel.CanShowPageTools, Mode=OneWay}"
-                            ToolTipService.ToolTip="Bookmark Page (Ctrl+D)">
+                            ToolTipService.ToolTip="Bookmark Page (Ctrl+D)"
+                            AutomationProperties.Name="Bookmark Page">
                             <FontIcon Glyph="{x:Bind ViewModel.BookmarkStarGlyph, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource AccentBrush}" />
                         </Button>
 

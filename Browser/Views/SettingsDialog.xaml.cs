@@ -108,8 +108,10 @@ public sealed partial class SettingsDialog : ContentDialog
         CheckUpdatesBtn.IsEnabled = false;
         UpdateResultText.Text = "Checking GitHub Releases...";
         var res = await AppUpdateChecker.CheckForUpdatesAsync();
+        if (!IsLoaded) return;
+
         UpdateResultText.Text = res.StatusMessage;
-        if (res.IsUpdateAvailable)
+        if (res.IsUpdateAvailable && AppUpdateChecker.IsSafeReleaseUrl(res.ReleaseUrl))
         {
             _latestReleaseUrl = res.ReleaseUrl;
             OpenReleasePageBtn.Visibility = Visibility.Visible;
@@ -119,7 +121,7 @@ public sealed partial class SettingsDialog : ContentDialog
 
     private async void OpenReleasePageBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (!string.IsNullOrWhiteSpace(_latestReleaseUrl) &&
+        if (AppUpdateChecker.IsSafeReleaseUrl(_latestReleaseUrl) &&
             Uri.TryCreate(_latestReleaseUrl, UriKind.Absolute, out var uri))
         {
             await Launcher.LaunchUriAsync(uri);

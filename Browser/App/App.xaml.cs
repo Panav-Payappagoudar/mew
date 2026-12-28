@@ -47,7 +47,8 @@ public partial class App : Application
     {
         var cmdArgs = Environment.GetCommandLineArgs();
         var verifyArg = cmdArgs.FirstOrDefault(a => a.StartsWith("--verify-suite=", StringComparison.OrdinalIgnoreCase));
-        bool isVerifyMode = verifyArg is not null;
+        var auditArg = cmdArgs.FirstOrDefault(a => a.StartsWith("--audit-suite=", StringComparison.OrdinalIgnoreCase));
+        bool isVerifyMode = verifyArg is not null || auditArg is not null;
         string? launchTarget = ExtractLaunchTargetUri(cmdArgs);
 
         string? verifyDataDir = isVerifyMode
@@ -77,7 +78,8 @@ public partial class App : Application
         ConfigureServices(services, paths);
         _serviceProvider = services.BuildServiceProvider();
 
-        _wasCrashRecovered = !isVerifyMode && File.Exists(paths.CrashLockFilePath);
+        var db = _serviceProvider.GetRequiredService<SqliteDatabase>();
+        _wasCrashRecovered = !isVerifyMode && (File.Exists(paths.CrashLockFilePath) || db.WasDatabaseRecovered);
         File.WriteAllText(paths.CrashLockFilePath, DateTimeOffset.UtcNow.ToString("O"));
 
         _serviceProvider.GetRequiredService<FilterListUpdater>().InitializeFromCacheOrBuiltIn();
@@ -149,7 +151,18 @@ public partial class App : Application
         logger.LogInformation("MainWindow activated in {ElapsedMs} ms (CrashRecovered={Recovered})",
             activationMs, _wasCrashRecovered);
 
-        if (verifyArg is not null)
+        if (auditArg is not null)
+        {
+            var outPath = auditArg["--audit-suite=".Length..].Trim('"');
+            await LiveVerificationRunner.RunAuditSuiteAsync(
+                _mainWindow,
+                () => CreateBrowserWindow(isPrivateWindow: true),
+                _serviceProvider.GetRequiredService<HistoryStore>(),
+                paths,
+                activationMs,
+                outPath);
+        }
+        else if (verifyArg is not null)
         {
             var outPath = verifyArg["--verify-suite=".Length..].Trim('"');
             await LiveVerificationRunner.RunAsync(
@@ -177,9 +190,40 @@ public partial class App : Application
             return null;
         }
 
-        return File.Exists(candidate)
+        var normalized = File.Exists(candidate)
             ? new Uri(Path.GetFullPath(candidate)).AbsoluteUri
-            : candidate;
+            : candidate.Trim();
+
+        return IsAllowedExternalLaunchUri(normalized) ? normalized : null;
+    }
+
+    private static bool IsAllowedExternalLaunchUri(string? candidate)
+    {
+        if (string.IsNullOrWhiteSpace(candidate) || candidate.Length > 4096)
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (uri.Scheme is "http" or "https")
+        {
+            return true;
+        }
+
+        if (uri.Scheme == "file")
+        {
+            var ext = Path.GetExtension(uri.LocalPath);
+            return ext.Equals(".html", StringComparison.OrdinalIgnoreCase) ||
+                   ext.Equals(".htm", StringComparison.OrdinalIgnoreCase) ||
+                   ext.Equals(".pdf", StringComparison.OrdinalIgnoreCase) ||
+                   ext.Equals(".svg", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
     }
 
     private static async Task OpenTargetInWindowAsync(MainWindow window, string targetUri, bool reuseBlankActiveTab)
@@ -217,7 +261,7 @@ public partial class App : Application
                     PipeDirection.In,
                     1,
                     PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous);
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
 
                 await server.WaitForConnectionAsync(ct);
                 using var reader = new StreamReader(server, Encoding.UTF8);
@@ -225,6 +269,12 @@ public partial class App : Application
 
                 if (_mainWindow is { } win && !string.IsNullOrWhiteSpace(message))
                 {
+                    bool isActivateOnly = string.Equals(message, "__ACTIVATE__", StringComparison.Ordinal);
+                    if (!isActivateOnly && !IsAllowedExternalLaunchUri(message))
+                    {
+                        continue;
+                    }
+
                     win.DispatcherQueue.TryEnqueue(async () =>
                     {
                         if (win.AppWindow?.Presenter is OverlappedPresenter presenter &&
@@ -234,7 +284,7 @@ public partial class App : Application
                         }
 
                         win.Activate();
-                        if (!string.Equals(message, "__ACTIVATE__", StringComparison.Ordinal))
+                        if (!isActivateOnly)
                         {
                             await OpenTargetInWindowAsync(win, message, reuseBlankActiveTab: false);
                         }

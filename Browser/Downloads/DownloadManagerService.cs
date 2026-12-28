@@ -131,16 +131,8 @@ public sealed class DownloadManagerService
         bool isPrivate)
     {
         var op = args.DownloadOperation;
-        var targetDir = string.IsNullOrWhiteSpace(_settings.CustomDownloadDirectory)
-            ? _paths.DownloadsFallbackDirectory
-            : _settings.CustomDownloadDirectory;
-
-        Directory.CreateDirectory(targetDir);
-        var defaultFileName = Path.GetFileName(args.ResultFilePath);
-        if (string.IsNullOrWhiteSpace(defaultFileName))
-        {
-            defaultFileName = "download";
-        }
+        var targetDir = ResolveSafeDownloadDirectory();
+        var defaultFileName = SanitizeFileName(Path.GetFileName(args.ResultFilePath));
 
         var uniquePath = GetUniquePath(targetDir, defaultFileName);
         args.ResultFilePath = uniquePath;
@@ -213,6 +205,74 @@ public sealed class DownloadManagerService
         catch
         {
         }
+    }
+
+    public void CancelInProgressDownloads()
+    {
+        foreach (var item in Downloads)
+        {
+            if (item.IsInProgress)
+            {
+                CancelDownload(item);
+            }
+        }
+    }
+
+    private string ResolveSafeDownloadDirectory()
+    {
+        var candidate = _settings.CustomDownloadDirectory;
+        if (!string.IsNullOrWhiteSpace(candidate))
+        {
+            try
+            {
+                var full = Path.GetFullPath(candidate.Trim());
+                Directory.CreateDirectory(full);
+                return full;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Invalid custom download directory {Dir}; falling back to default", candidate);
+            }
+        }
+
+        Directory.CreateDirectory(_paths.DownloadsFallbackDirectory);
+        return _paths.DownloadsFallbackDirectory;
+    }
+
+    public static string SanitizeFileName(string? rawName)
+    {
+        var name = string.IsNullOrWhiteSpace(rawName) ? "download" : rawName.Trim();
+        foreach (var ch in Path.GetInvalidFileNameChars())
+        {
+            name = name.Replace(ch, '_');
+        }
+
+        name = name.TrimEnd(' ', '.');
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return "download";
+        }
+
+        var stem = Path.GetFileNameWithoutExtension(name);
+        string[] reserved =
+        [
+            "CON", "PRN", "AUX", "NUL",
+            "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        ];
+        if (Array.Exists(reserved, r => string.Equals(r, stem, StringComparison.OrdinalIgnoreCase)))
+        {
+            name = "_" + name;
+        }
+
+        if (name.Length > 120)
+        {
+            var ext = Path.GetExtension(name);
+            var maxStem = Math.Max(1, 120 - ext.Length);
+            name = stem[..Math.Min(stem.Length, maxStem)] + ext;
+        }
+
+        return name;
     }
 
     public static void OpenDownloadedFile(DownloadItemViewModel item)

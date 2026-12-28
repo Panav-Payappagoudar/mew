@@ -37,6 +37,7 @@ public interface ITabManager
     void Ungroup(Guid groupId);
 
     void SwitchSpace(Guid spaceId, Guid? preferredActiveTabId = null);
+    void RemoveSpaceTabsAndGroups(Guid spaceId);
     IReadOnlyList<BrowserTabModel> GetTabsForSpace(Guid spaceId);
     IReadOnlyList<TabGroupModel> GetGroupsForSpace(Guid spaceId);
     void ReplaceState(IEnumerable<BrowserTabModel> tabs, IEnumerable<TabGroupModel> groups, Guid activeSpaceId, Guid? activeTabId);

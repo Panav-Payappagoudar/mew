@@ -61,4 +61,14 @@ public class AddressInputParserTests
         Assert.Equal(ParsedInputKind.InternalUri, result.Kind);
         Assert.Equal("mew://newtab", result.TargetUri);
     }
+
+    [Fact]
+    public void SearchEngineRegistry_RejectsUnsafeCustomSearchSchemes()
+    {
+        var fallback = SearchEngineRegistry.GetById("custom", "javascript:{query}");
+        Assert.Equal("google", fallback.Id);
+
+        var valid = SearchEngineRegistry.GetById("custom", "https://example.org/search?q={query}");
+        Assert.Equal("custom", valid.Id);
+    }
 }

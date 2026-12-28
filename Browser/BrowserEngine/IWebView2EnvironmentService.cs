@@ -8,4 +8,5 @@ public interface IWebView2EnvironmentService
 {
     CoreWebView2Environment? CurrentEnvironment { get; }
     Task<CoreWebView2Environment> GetOrCreateEnvironmentAsync(CancellationToken cancellationToken = default);
+    void InvalidateEnvironment();
 }

@@ -122,10 +122,13 @@ public class AdBlockFilterEngineTests
     }
 
     [Fact]
-    public void AppUpdateChecker_ComparesVersionsCorrectly()
+    public void AppUpdateChecker_ComparesAndValidatesUrlsCorrectly()
     {
         Assert.True(Browser.Core.Utilities.AppUpdateChecker.IsNewerVersion("1.0.0", "v1.1.0"));
         Assert.False(Browser.Core.Utilities.AppUpdateChecker.IsNewerVersion("1.1.0", "v1.0.0"));
         Assert.False(Browser.Core.Utilities.AppUpdateChecker.IsNewerVersion("1.1.0", "v1.1.0"));
+        Assert.True(Browser.Core.Utilities.AppUpdateChecker.IsSafeReleaseUrl("https://github.com/Panav-Payappagoudar/mew/releases/tag/v1.1.1"));
+        Assert.False(Browser.Core.Utilities.AppUpdateChecker.IsSafeReleaseUrl("https://evil.example.com/payload.exe"));
+        Assert.False(Browser.Core.Utilities.AppUpdateChecker.IsSafeReleaseUrl("http://github.com/Panav-Payappagoudar/mew/releases"));
     }
 }

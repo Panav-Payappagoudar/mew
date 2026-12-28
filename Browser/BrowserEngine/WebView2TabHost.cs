@@ -37,6 +37,7 @@ public sealed class WebView2TabHost : IDisposable
     private bool _isPrivate;
     private string _profileName = "Default";
     private double _pendingRestoreScrollY;
+    private ulong _activeNavigationId;
 
     public Guid TabId { get; }
     public WebView2? Control => _webView;
@@ -182,14 +183,20 @@ public sealed class WebView2TabHost : IDisposable
 
             var webView = EnsureControlCreated();
             var env = await _environmentService.GetOrCreateEnvironmentAsync(cancellationToken);
+            if (_disposed)
+            {
+                return;
+            }
 
             var controllerOptions = env.CreateCoreWebView2ControllerOptions();
             controllerOptions.IsInPrivateModeEnabled = _isPrivate;
             controllerOptions.ProfileName = SanitizeProfileName(_profileName);
 
             await webView.EnsureCoreWebView2Async(env, controllerOptions);
-
-            var core = webView.CoreWebView2;
+            if (_disposed || webView.CoreWebView2 is not { } core)
+            {
+                return;
+            }
             core.Settings.AreDefaultContextMenusEnabled = true;
             core.Settings.AreDevToolsEnabled = true;
             core.Settings.IsStatusBarEnabled = false;
@@ -253,13 +260,19 @@ public sealed class WebView2TabHost : IDisposable
         }
         finally
         {
-            _initLock.Release();
+            try
+            {
+                _initLock.Release();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
         }
     }
 
     public async Task NavigateAsync(string url, double restoreScrollY = 0, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(url))
+        if (string.IsNullOrWhiteSpace(url) || _disposed)
         {
             return;
         }
@@ -271,9 +284,35 @@ public sealed class WebView2TabHost : IDisposable
         IsLoading = true;
         StateChanged?.Invoke(this);
 
-        await EnsureInitializedAsync(cancellationToken);
+        try
+        {
+            await EnsureInitializedAsync(cancellationToken);
+        }
+        catch (Exception ex) when (!_disposed && ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "WebView2 initialization failed for tab {TabId}", TabId);
+            IsLoading = false;
+            StateChanged?.Invoke(this);
+            NavigationFailed?.Invoke(
+                this,
+                new ErrorPageInfo(
+                    url,
+                    ex.GetType().Name,
+                    "Browser engine failed to initialize",
+                    "Microsoft Edge WebView2 Runtime could not be started cleanly. Verify WebView2 Runtime is installed and try reloading."));
+            return;
+        }
+        catch (Exception)
+        {
+            IsLoading = false;
+            StateChanged?.Invoke(this);
+            return;
+        }
+
         if (_disposed || _webView?.CoreWebView2 is null)
         {
+            IsLoading = false;
+            StateChanged?.Invoke(this);
             return;
         }
 
@@ -445,15 +484,28 @@ public sealed class WebView2TabHost : IDisposable
 
     private void OnNavigationStarting(CoreWebView2 sender, CoreWebView2NavigationStartingEventArgs args)
     {
-        // Intercept non-browser external protocols (mailto:, tel:, etc.) cleanly
-        if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri) &&
-            uri.Scheme is not ("http" or "https" or "file" or "about" or "data" or "blob" or "javascript"))
+        if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri))
         {
-            args.Cancel = true;
-            ExternalProtocolRequested?.Invoke(this, args.Uri);
-            return;
+            // Prevent remote http/https documents from navigating into local filesystem paths
+            bool isRemoteOrigin = !string.IsNullOrEmpty(CurrentUrl) &&
+                                  (CurrentUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                                   CurrentUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
+            if (isRemoteOrigin && uri.Scheme.Equals("file", StringComparison.OrdinalIgnoreCase) && args.IsRedirected)
+            {
+                args.Cancel = true;
+                return;
+            }
+
+            // Intercept non-browser external protocols (mailto:, tel:, etc.) cleanly
+            if (uri.Scheme is not ("http" or "https" or "file" or "about" or "data" or "blob" or "javascript"))
+            {
+                args.Cancel = true;
+                ExternalProtocolRequested?.Invoke(this, args.Uri);
+                return;
+            }
         }
 
+        _activeNavigationId = args.NavigationId;
         IsLoading = true;
         BlockedRequestCount = 0;
         BlockedCountChanged?.Invoke(this, 0);
@@ -466,6 +518,12 @@ public sealed class WebView2TabHost : IDisposable
 
     private async void OnNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
     {
+        // Ignore completion events from navigations already superseded by a newer navigation
+        if (_activeNavigationId != 0 && args.NavigationId != _activeNavigationId)
+        {
+            return;
+        }
+
         IsLoading = false;
         CurrentUrl = sender.Source;
         Title = string.IsNullOrWhiteSpace(sender.DocumentTitle) ? CurrentUrl : sender.DocumentTitle;
@@ -515,9 +573,9 @@ public sealed class WebView2TabHost : IDisposable
             }
         }
 
-        StateChanged?.Invoke(this);
-
-        if (!args.IsSuccess && args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
+        if (!args.IsSuccess &&
+            args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled &&
+            args.HttpStatusCode == 0)
         {
             var errorText = FormatWebError(args.WebErrorStatus);
             _logger.LogWarning("Navigation failed for {Url}: {Status}", CurrentUrl, args.WebErrorStatus);
@@ -529,6 +587,8 @@ public sealed class WebView2TabHost : IDisposable
                     "Unable to reach this page",
                     errorText));
         }
+
+        StateChanged?.Invoke(this);
     }
 
     private void OnSourceChanged(CoreWebView2 sender, CoreWebView2SourceChangedEventArgs args)
@@ -601,6 +661,15 @@ public sealed class WebView2TabHost : IDisposable
     {
         _logger.LogError("WebView2 process failed: {Kind}, Reason: {Reason}", args.ProcessFailedKind, args.Reason);
         IsLoading = false;
+
+        if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
+        {
+            _isInitialized = false;
+            _blockerAttachment?.Dispose();
+            _blockerAttachment = null;
+            _environmentService.InvalidateEnvironment();
+        }
+
         ProcessCrashed?.Invoke(this, args.ProcessFailedKind);
         StateChanged?.Invoke(this);
     }
@@ -620,6 +689,13 @@ public sealed class WebView2TabHost : IDisposable
     {
         try
         {
+            if (string.IsNullOrWhiteSpace(sender.Source) ||
+                (!sender.Source.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                 !sender.Source.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
             var msg = args.TryGetWebMessageAsString();
             if (msg == "mew:dirty:1")
             {
@@ -701,6 +777,9 @@ public sealed class WebView2TabHost : IDisposable
         }
         _webView?.Close();
         _webView = null;
-        _initLock.Dispose();
+        if (_initLock.Wait(0))
+        {
+            _initLock.Dispose();
+        }
     }
 }

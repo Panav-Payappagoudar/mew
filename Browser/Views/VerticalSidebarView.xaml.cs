@@ -73,7 +73,8 @@ public sealed partial class VerticalSidebarView : UserControl
             PrimaryButtonText = "Create",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = XamlRoot
+            XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme
         };
 
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
@@ -92,7 +93,8 @@ public sealed partial class VerticalSidebarView : UserControl
             PrimaryButtonText = "Save",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = XamlRoot
+            XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme
         };
 
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
@@ -154,7 +156,8 @@ public sealed partial class VerticalSidebarView : UserControl
             PrimaryButtonText = "Save",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = XamlRoot
+            XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme
         };
 
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)
@@ -329,7 +332,8 @@ public sealed partial class VerticalSidebarView : UserControl
             PrimaryButtonText = "Create",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = XamlRoot
+            XamlRoot = XamlRoot,
+            RequestedTheme = ActualTheme
         };
 
         if (await dialog.ShowAsync() == ContentDialogResult.Primary)

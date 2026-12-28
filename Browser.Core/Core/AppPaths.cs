@@ -36,7 +36,14 @@ public sealed class AppPaths
     public void EnsureDirectoriesExist()
     {
         Directory.CreateDirectory(BaseDataDirectory);
-        Directory.CreateDirectory(WebView2UserDataDirectory);
+        try
+        {
+            Directory.CreateDirectory(WebView2UserDataDirectory);
+        }
+        catch
+        {
+            // Defer WebView2 directory failures to WebView2EnvironmentService so shell renders error UI cleanly
+        }
         Directory.CreateDirectory(FilterListsDirectory);
         Directory.CreateDirectory(FaviconsDirectory);
         Directory.CreateDirectory(LogsDirectory);

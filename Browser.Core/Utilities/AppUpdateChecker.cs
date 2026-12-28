@@ -15,7 +15,8 @@ public sealed record UpdateCheckResult(
 
 public static class AppUpdateChecker
 {
-    public const string CurrentAppVersion = "1.1.1";
+    public const string CurrentAppVersion = "1.1.2";
+    public const string FallbackReleaseUrl = "https://github.com/Panav-Payappagoudar/mew/releases";
     public const string LatestReleaseApiUrl = "https://api.github.com/repos/Panav-Payappagoudar/mew/releases/latest";
 
     private static readonly HttpClient Client = new()
@@ -25,7 +26,16 @@ public static class AppUpdateChecker
 
     static AppUpdateChecker()
     {
-        Client.DefaultRequestHeaders.UserAgent.ParseAdd("MewBrowser/1.1.1");
+        Client.DefaultRequestHeaders.UserAgent.ParseAdd("MewBrowser/1.1.2");
+    }
+
+    public static bool IsSafeReleaseUrl(string? url)
+    {
+        return !string.IsNullOrWhiteSpace(url) &&
+               Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+               uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) &&
+               uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
+               uri.AbsolutePath.StartsWith("/Panav-Payappagoudar/mew/", StringComparison.OrdinalIgnoreCase);
     }
 
     public static async Task<UpdateCheckResult> CheckForUpdatesAsync(CancellationToken cancellationToken = default)
@@ -35,8 +45,9 @@ public static class AppUpdateChecker
             var json = await Client.GetStringAsync(LatestReleaseApiUrl, cancellationToken);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
-            var tag = root.GetProperty("tag_name").GetString() ?? CurrentAppVersion;
-            var url = root.GetProperty("html_url").GetString() ?? "https://github.com/Panav-Payappagoudar/mew/releases";
+            var tag = (root.GetProperty("tag_name").GetString() ?? CurrentAppVersion).Trim();
+            var rawUrl = root.GetProperty("html_url").GetString();
+            var url = IsSafeReleaseUrl(rawUrl) ? rawUrl! : FallbackReleaseUrl;
 
             bool newer = IsNewerVersion(CurrentAppVersion, tag);
             var msg = newer
@@ -50,7 +61,7 @@ public static class AppUpdateChecker
                 false,
                 CurrentAppVersion,
                 CurrentAppVersion,
-                "https://github.com/Panav-Payappagoudar/mew/releases",
+                FallbackReleaseUrl,
                 $"Update check failed: {ex.Message}");
         }
     }

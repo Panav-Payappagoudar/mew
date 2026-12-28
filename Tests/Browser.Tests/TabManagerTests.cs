@@ -124,4 +124,21 @@ public class TabManagerTests
 
         Assert.False(manager.CanReopenClosedTab);
     }
+
+    [Fact]
+    public void WorkspaceDelete_RemovesSpaceTabsWithoutCreatingOrphanTabs()
+    {
+        var manager = new TabManager();
+        var spaces = new Browser.Core.Workspaces.WorkspaceManager(manager);
+        var personalId = spaces.ActiveSpace.Id;
+        var work = spaces.CreateSpace("Work");
+        manager.CreateTab("https://work.example", "Work Tab");
+        manager.CreateGroup("WorkGroup", null, manager.ActiveTab!.Id);
+
+        Assert.True(spaces.DeleteSpace(work.Id));
+        Assert.Equal(personalId, spaces.ActiveSpace.Id);
+        Assert.Empty(manager.GetTabsForSpace(work.Id));
+        Assert.Empty(manager.GetGroupsForSpace(work.Id));
+        Assert.All(manager.Tabs, t => Assert.Equal(personalId, t.SpaceId));
+    }
 }

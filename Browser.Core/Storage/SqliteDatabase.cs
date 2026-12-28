@@ -1,16 +1,21 @@
 using System;
+using System.IO;
 using Microsoft.Data.Sqlite;
 
 namespace Browser.Core.Storage;
 
 public sealed class SqliteDatabase
 {
+    private readonly string _databasePath;
     private readonly string _connectionString;
     private bool _initialized;
     private readonly object _initLock = new();
 
+    public bool WasDatabaseRecovered { get; private set; }
+
     public SqliteDatabase(string databasePath)
     {
+        _databasePath = databasePath;
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
@@ -45,10 +50,38 @@ public sealed class SqliteDatabase
                 return;
             }
 
-            using var conn = new SqliteConnection(_connectionString);
-            conn.Open();
-            using var cmd = conn.CreateCommand();
-            cmd.CommandText =
+            try
+            {
+                InitializeAndVerifySchema();
+            }
+            catch (SqliteException)
+            {
+                QuarantineCorruptedDatabase();
+                InitializeAndVerifySchema();
+                WasDatabaseRecovered = true;
+            }
+
+            _initialized = true;
+        }
+    }
+
+    private void InitializeAndVerifySchema()
+    {
+        using var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+
+        using (var check = conn.CreateCommand())
+        {
+            check.CommandText = "PRAGMA quick_check(1);";
+            var res = check.ExecuteScalar() as string;
+            if (!string.Equals(res, "ok", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new SqliteException("Database integrity check failed: " + res, 11);
+            }
+        }
+
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText =
                 """
                 PRAGMA journal_mode = WAL;
                 PRAGMA synchronous = NORMAL;
@@ -155,8 +188,36 @@ public sealed class SqliteDatabase
                     PRIMARY KEY (origin, permission_kind)
                 );
                 """;
-            cmd.ExecuteNonQuery();
-            _initialized = true;
+        cmd.ExecuteNonQuery();
+    }
+
+    private void QuarantineCorruptedDatabase()
+    {
+        SqliteConnection.ClearAllPools();
+        var stamp = DateTimeOffset.UtcNow.ToString("yyyyMMddHHmmss");
+        TryMoveOrDelete(_databasePath, $"{_databasePath}.corrupt.{stamp}");
+        TryMoveOrDelete(_databasePath + "-wal", null);
+        TryMoveOrDelete(_databasePath + "-shm", null);
+        TryMoveOrDelete(_databasePath + "-journal", null);
+    }
+
+    private static void TryMoveOrDelete(string path, string? archivePath)
+    {
+        try
+        {
+            if (!File.Exists(path)) return;
+            if (archivePath is not null)
+            {
+                File.Move(path, archivePath, overwrite: true);
+            }
+            else
+            {
+                File.Delete(path);
+            }
+        }
+        catch
+        {
+            try { File.Delete(path); } catch { }
         }
     }
 }
