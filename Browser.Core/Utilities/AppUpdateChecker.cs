@@ -15,7 +15,7 @@ public sealed record UpdateCheckResult(
 
 public static class AppUpdateChecker
 {
-    public const string CurrentAppVersion = "1.2.0";
+    public const string CurrentAppVersion = "1.3.0";
     public const string FallbackReleaseUrl = "https://github.com/Panav-Payappagoudar/mew/releases";
     public const string LatestReleaseApiUrl = "https://api.github.com/repos/Panav-Payappagoudar/mew/releases/latest";
 
@@ -26,7 +26,7 @@ public static class AppUpdateChecker
 
     static AppUpdateChecker()
     {
-        Client.DefaultRequestHeaders.UserAgent.ParseAdd("MewBrowser/1.2.0");
+        Client.DefaultRequestHeaders.UserAgent.ParseAdd($"MewBrowser/{CurrentAppVersion}");
     }
 
     public static bool IsSafeReleaseUrl(string? url)

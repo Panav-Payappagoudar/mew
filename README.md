@@ -48,14 +48,14 @@ dotnet test Tests\Browser.Tests\Browser.Tests.csproj -c Release -p:Platform=x64
 # Publish framework-dependent Win64 binary
 dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained false -p:Platform=x64 -o artifacts\publish\win-x64
 
-# Build Lightweight Windows Installer (8.59 MB -> artifacts\installer\MewBrowserSetup-win-x64.exe; requires .NET 10 + Windows App Runtime 2.7.2)
+# Build Lightweight Windows Installer (8.65 MB -> artifacts\installer\MewBrowserSetup-win-x64.exe; requires .NET 10 + Windows App Runtime 2.7.2)
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\MewBrowser.iss
 
-# Build Zero-Prerequisite Standalone Installer (44.57 MB -> Recommended for most PCs; bundles .NET 10 + Windows App Runtime)
+# Build Zero-Prerequisite Standalone Installer (44.64 MB -> Recommended for most PCs; bundles .NET 10 + Windows App Runtime)
 dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o artifacts\publish\standalone-win-x64
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\MewBrowser-Standalone.iss
 
-# Build MSIX package (11.25 MB -> artifacts\installer\MewBrowser-win-x64.msix)
+# Build MSIX package (11.33 MB -> artifacts\installer\MewBrowser-win-x64.msix)
 .\installer\Build-Msix.ps1
 ```
 
@@ -72,7 +72,7 @@ dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained tru
 
 ## GitHub Releases
 
-Pushing a version tag (e.g., `git tag v1.2.0 && git push origin v1.2.0`) or triggering the `Release Mew Browser` GitHub Actions workflow builds and attaches `MewBrowserSetup-Standalone-win-x64.exe` (recommended), `MewBrowserSetup-win-x64.exe`, and `MewBrowser-win-x64.msix` directly to GitHub Releases.
+Pushing a version tag (e.g., `git tag v1.3.0 && git push origin v1.3.0`) or triggering the `Release Mew Browser` GitHub Actions workflow builds and attaches `MewBrowserSetup-Standalone-win-x64.exe` (recommended), `MewBrowserSetup-win-x64.exe`, and `MewBrowser-win-x64.msix` directly to GitHub Releases.
 
 ## Keyboard Shortcuts
 
