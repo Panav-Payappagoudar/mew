@@ -34,4 +34,5 @@ public sealed class BrowserSettings
     public string? CustomDownloadDirectory { get; set; }
     public double ReaderFontSize { get; set; } = 18.0;
     public bool ReaderDarkBackground { get; set; } = true;
+    public string CommandPaletteShortcut { get; set; } = Navigation.ShortcutRegistry.DefaultCommandPaletteShortcut;
 }

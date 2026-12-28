@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Browser.AdBlocking;
+using Browser.Core.Navigation;
 using Browser.Privacy;
 using Browser.Services;
 using Microsoft.Extensions.Logging;
@@ -26,6 +27,7 @@ public sealed class WebView2TabHost : IDisposable
     private readonly PrivacyService _privacyService;
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly Func<XamlRoot?> _xamlRootProvider;
+    private readonly Func<string> _paletteShortcutProvider;
     private readonly ILogger<WebView2TabHost> _logger;
     private readonly SemaphoreSlim _initLock = new(1, 1);
 
@@ -33,6 +35,7 @@ public sealed class WebView2TabHost : IDisposable
     private IDisposable? _blockerAttachment;
     private bool _isInitialized;
     private bool _disposed;
+    private bool _isEditableFocused;
     private string? _pendingUrl;
     private bool _isPrivate;
     private string _profileName = "Default";
@@ -68,7 +71,7 @@ public sealed class WebView2TabHost : IDisposable
     public event Action<WebView2TabHost, string>? ExternalProtocolRequested;
     public event Action<WebView2TabHost, int, int>? FindMatchCountChanged;
     public event Action<WebView2TabHost, int>? BlockedCountChanged;
-    public event Action<WebView2TabHost, VirtualKey, VirtualKeyModifiers>? ShellShortcutPressed;
+    public event Action<WebView2TabHost, VirtualKey, ShortcutModifiers>? ShellShortcutPressed;
 
     public bool IsSecureHttps => CurrentUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
@@ -82,7 +85,8 @@ public sealed class WebView2TabHost : IDisposable
         Func<XamlRoot?> xamlRootProvider,
         ILogger<WebView2TabHost> logger,
         bool isPrivate = false,
-        string profileName = "Default")
+        string profileName = "Default",
+        Func<string>? paletteShortcutProvider = null)
     {
         TabId = tabId;
         _environmentService = environmentService;
@@ -94,6 +98,7 @@ public sealed class WebView2TabHost : IDisposable
         _logger = logger;
         _isPrivate = isPrivate;
         _profileName = string.IsNullOrWhiteSpace(profileName) ? "Default" : profileName;
+        _paletteShortcutProvider = paletteShortcutProvider ?? (() => ShortcutRegistry.DefaultCommandPaletteShortcut);
     }
 
     public WebView2 EnsureControlCreated()
@@ -131,29 +136,19 @@ public sealed class WebView2TabHost : IDisposable
         var alt = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
             .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
-        if (ctrl && !alt)
-        {
-            bool isShellKey = e.Key is VirtualKey.K or VirtualKey.T or VirtualKey.W or VirtualKey.L
-                or VirtualKey.B or VirtualKey.F or VirtualKey.H or VirtualKey.J
-                or VirtualKey.D or (VirtualKey)220 or (VirtualKey)188;
+        var modifiers = ShortcutModifiers.None;
+        if (ctrl) modifiers |= ShortcutModifiers.Control;
+        if (shift) modifiers |= ShortcutModifiers.Shift;
+        if (alt) modifiers |= ShortcutModifiers.Alt;
 
-            if (isShellKey || (shift && e.Key is VirtualKey.N or VirtualKey.T or VirtualKey.O or VirtualKey.Delete))
-            {
-                VirtualKeyModifiers mods = VirtualKeyModifiers.Control;
-                if (shift) mods |= VirtualKeyModifiers.Shift;
-                e.Handled = true;
-                ShellShortcutPressed?.Invoke(this, e.Key, mods);
-            }
-        }
-        else if (alt && !ctrl && e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.D)
+        if (ShortcutRegistry.ShouldInterceptInWebView(
+                (int)e.Key,
+                modifiers,
+                _isEditableFocused,
+                _paletteShortcutProvider()))
         {
             e.Handled = true;
-            ShellShortcutPressed?.Invoke(this, e.Key, VirtualKeyModifiers.Menu);
-        }
-        else if (e.Key == VirtualKey.F11)
-        {
-            e.Handled = true;
-            ShellShortcutPressed?.Invoke(this, e.Key, VirtualKeyModifiers.None);
+            ShellShortcutPressed?.Invoke(this, e.Key, modifiers);
         }
     }
 
@@ -204,6 +199,7 @@ public sealed class WebView2TabHost : IDisposable
             core.Settings.IsSwipeNavigationEnabled = true;
             core.Settings.IsZoomControlEnabled = true;
             core.Settings.IsWebMessageEnabled = true;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
 
             core.NavigationStarting += OnNavigationStarting;
             core.NavigationCompleted += OnNavigationCompleted;
@@ -232,18 +228,28 @@ public sealed class WebView2TabHost : IDisposable
                     BlockedCountChanged?.Invoke(this, BlockedRequestCount);
                 });
 
-            // Lightweight form-input dirty tracking (zero polling) so background suspension protects unsaved user input
+            // Lightweight form-input + editable-focus tracking (zero polling) so background suspension protects unsaved input
+            // and web editors receive formatting shortcuts like Ctrl+B
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
                 """
                 (() => {
                     if (window.__mewDirtyHooked) return;
                     window.__mewDirtyHooked = true;
                     let dirtySent = false;
+                    let editSent = false;
+                    const isEditable = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
                     const notify = (flag) => {
                         if (dirtySent === flag) return;
                         dirtySent = flag;
                         try { window.chrome?.webview?.postMessage(flag ? 'mew:dirty:1' : 'mew:dirty:0'); } catch {}
                     };
+                    const notifyEdit = (flag) => {
+                        if (editSent === flag) return;
+                        editSent = flag;
+                        try { window.chrome?.webview?.postMessage(flag ? 'mew:edit:1' : 'mew:edit:0'); } catch {}
+                    };
+                    document.addEventListener('focusin', (e) => notifyEdit(isEditable(e.target)), { passive: true, capture: true });
+                    document.addEventListener('focusout', () => setTimeout(() => notifyEdit(isEditable(document.activeElement)), 0), { passive: true, capture: true });
                     document.addEventListener('input', (e) => {
                         const t = e.target;
                         if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) {
@@ -373,6 +379,52 @@ public sealed class WebView2TabHost : IDisposable
         else if (!string.IsNullOrWhiteSpace(_pendingUrl))
         {
             _ = NavigateAsync(_pendingUrl);
+        }
+    }
+
+    public async Task HardReloadAsync()
+    {
+        if (_webView?.CoreWebView2 is { } core)
+        {
+            if (core.IsSuspended)
+            {
+                core.Resume();
+            }
+
+            try
+            {
+                await core.CallDevToolsProtocolMethodAsync("Page.reload", "{\"ignoreCache\":true}");
+                return;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Hard reload CDP call fell back to standard Reload");
+            }
+            core.Reload();
+        }
+        else if (!string.IsNullOrWhiteSpace(_pendingUrl))
+        {
+            await NavigateAsync(_pendingUrl);
+        }
+    }
+
+    public void Print()
+    {
+        _webView?.CoreWebView2?.ShowPrintUI(CoreWebView2PrintDialogKind.Browser);
+    }
+
+    public async Task SavePageAsync()
+    {
+        if (_webView?.CoreWebView2 is { } core)
+        {
+            try
+            {
+                await core.ShowSaveAsUIAsync();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "ShowSaveAsUIAsync failed");
+            }
         }
     }
 
@@ -507,6 +559,7 @@ public sealed class WebView2TabHost : IDisposable
 
         _activeNavigationId = args.NavigationId;
         IsLoading = true;
+        _isEditableFocused = false;
         BlockedRequestCount = 0;
         BlockedCountChanged?.Invoke(this, 0);
         HasUnsavedInput = false;
@@ -706,6 +759,14 @@ public sealed class WebView2TabHost : IDisposable
             {
                 HasUnsavedInput = false;
                 UnsavedInputChanged?.Invoke(this, false);
+            }
+            else if (msg == "mew:edit:1")
+            {
+                _isEditableFocused = true;
+            }
+            else if (msg == "mew:edit:0")
+            {
+                _isEditableFocused = false;
             }
         }
         catch

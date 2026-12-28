@@ -55,6 +55,24 @@ public sealed partial class SettingsDialog : ContentDialog
             : Visibility.Collapsed;
 
         HttpsUpgradeToggle.IsOn = _settings.HttpsUpgradeEnabled;
+
+        var activePaletteShortcut = ShortcutRegistry.NormalizeCommandPaletteShortcut(_settings.CommandPaletteShortcut);
+        foreach (var candidate in ShortcutRegistry.RecommendedCommandPaletteShortcuts)
+        {
+            var label = candidate == ShortcutRegistry.DefaultCommandPaletteShortcut
+                ? $"{candidate} (Default)"
+                : candidate;
+            CommandPaletteShortcutCombo.Items.Add(new ComboBoxItem { Content = label, Tag = candidate });
+        }
+        foreach (ComboBoxItem item in CommandPaletteShortcutCombo.Items)
+        {
+            if (string.Equals(item.Tag?.ToString(), activePaletteShortcut, StringComparison.OrdinalIgnoreCase))
+            {
+                CommandPaletteShortcutCombo.SelectedItem = item;
+                break;
+            }
+        }
+
         RestoreSessionToggle.IsOn = _settings.RestoreLastSession;
         AutoSuspendToggle.IsOn = _settings.AutoSuspendBackgroundTabs;
         SuspendTimeoutBox.Value = _settings.SuspensionTimeoutSeconds;
@@ -92,6 +110,10 @@ public sealed partial class SettingsDialog : ContentDialog
         }
 
         _settings.HttpsUpgradeEnabled = HttpsUpgradeToggle.IsOn;
+        if (CommandPaletteShortcutCombo.SelectedItem is ComboBoxItem { Tag: string paletteTag })
+        {
+            _settings.CommandPaletteShortcut = ShortcutRegistry.NormalizeCommandPaletteShortcut(paletteTag);
+        }
         _settings.RestoreLastSession = RestoreSessionToggle.IsOn;
         _settings.AutoSuspendBackgroundTabs = AutoSuspendToggle.IsOn;
         _settings.SuspensionTimeoutSeconds = double.IsNaN(SuspendTimeoutBox.Value) ? 300 : (int)SuspendTimeoutBox.Value;

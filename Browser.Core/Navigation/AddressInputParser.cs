@@ -43,6 +43,19 @@ public static partial class AddressInputParser
 
         var trimmed = rawInput.Trim();
 
+        // Explicit search prefix from Ctrl+K / Ctrl+E or manual "? query"
+        if (trimmed.StartsWith("?", StringComparison.Ordinal))
+        {
+            var term = trimmed[1..].TrimStart();
+            if (string.IsNullOrWhiteSpace(term))
+            {
+                return new ParsedAddressResult(ParsedInputKind.Empty, string.Empty, string.Empty);
+            }
+
+            var prefixSearchUrl = searchEngine.BuildSearchUrl(term);
+            return new ParsedAddressResult(ParsedInputKind.SearchQuery, prefixSearchUrl, term);
+        }
+
         // Explicit internal or browser-safe schemes
         if (trimmed.StartsWith("mew://", StringComparison.OrdinalIgnoreCase) ||
             trimmed.StartsWith("about:", StringComparison.OrdinalIgnoreCase))

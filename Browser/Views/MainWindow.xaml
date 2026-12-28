@@ -10,9 +10,9 @@
     mc:Ignorable="d"
     Title="Mew">
 
-    <Grid x:Name="RootGrid" Background="{ThemeResource ShellBackgroundBrush}">
+    <Grid x:Name="RootGrid" Background="{ThemeResource ShellBackgroundBrush}" PreviewKeyDown="RootGrid_PreviewKeyDown">
         <Grid.RowDefinitions>
-            <RowDefinition x:Name="TitleBarRow" Height="44" />
+            <RowDefinition x:Name="TitleBarRow" Height="46" />
             <RowDefinition Height="1" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
@@ -82,11 +82,13 @@
                     x:Name="AddressBarBorder"
                     MaxWidth="640"
                     HorizontalAlignment="Stretch"
-                    Height="30"
-                    CornerRadius="7"
+                    Height="32"
+                    CornerRadius="{StaticResource SurfaceCornerRadius}"
                     Background="{ThemeResource AddressBarBackgroundBrush}"
                     BorderBrush="{ThemeResource HairlineBorderBrush}"
-                    BorderThickness="1">
+                    BorderThickness="1"
+                    PointerEntered="AddressBarBorder_PointerEntered"
+                    PointerExited="AddressBarBorder_PointerExited">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
@@ -179,13 +181,11 @@
                         <TextBox
                             x:Name="AddressBox"
                             Grid.Column="2"
+                            Style="{StaticResource TransparentInputTextBoxStyle}"
                             Text="{x:Bind ViewModel.AddressText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                             PlaceholderText="Search or enter website..."
-                            BorderThickness="0"
-                            Background="Transparent"
-                            Foreground="{ThemeResource TextPrimaryBrush}"
                             FontSize="13"
-                            Padding="2,4,8,4"
+                            Padding="2,5,8,5"
                             VerticalAlignment="Center"
                             AutomationProperties.Name="Address and search bar"
                             KeyDown="AddressBox_KeyDown"
@@ -285,18 +285,23 @@
                     AutomationProperties.Name="Browser Menu">
                     <FontIcon Glyph="&#xE712;" FontSize="13" />
                     <Button.Flyout>
-                        <MenuFlyout Placement="BottomEdgeAlignedRight">
-                            <MenuFlyoutItem Text="Command Palette (Ctrl+K)" Command="{x:Bind ViewModel.OpenCommandPaletteCommand}" />
+                        <MenuFlyout Placement="BottomEdgeAlignedRight" Opening="BrowserMenuFlyout_Opening">
+                            <MenuFlyoutItem Text="{x:Bind ViewModel.CommandPaletteMenuText, Mode=OneWay}" Command="{x:Bind ViewModel.OpenCommandPaletteCommand}" />
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="New Tab (Ctrl+T)" Command="{x:Bind ViewModel.OpenNewTabCommand}" />
+                            <MenuFlyoutItem Text="New Window (Ctrl+N)" Command="{x:Bind ViewModel.OpenNewWindowCommand}" />
                             <MenuFlyoutItem Text="New Private Window (Ctrl+Shift+N)" Command="{x:Bind ViewModel.OpenNewPrivateWindowCommand}" />
-                            <MenuFlyoutItem Text="Duplicate Tab" Command="{x:Bind ViewModel.DuplicateActiveTabCommand}" />
+                            <MenuFlyoutItem Text="Duplicate Tab (Ctrl+Shift+D)" Command="{x:Bind ViewModel.DuplicateActiveTabCommand}" />
                             <MenuFlyoutItem Text="Reopen Closed Tab (Ctrl+Shift+T)" Command="{x:Bind ViewModel.ReopenClosedTabCommand}" />
                             <MenuFlyoutItem Text="Close Tab (Ctrl+W)" Command="{x:Bind ViewModel.CloseActiveTabCommand}" />
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="Find in Page (Ctrl+F)" Command="{x:Bind ViewModel.OpenFindBarCommand}" />
                             <MenuFlyoutItem Text="Reader Mode (Ctrl+Alt+R)" Command="{x:Bind ViewModel.ToggleReaderModeCommand}" />
                             <MenuFlyoutItem Text="Toggle Split View (Ctrl+\)" Command="{x:Bind ViewModel.ToggleSplitWithNewTabCommand}" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Print... (Ctrl+P)" Command="{x:Bind ViewModel.PrintPageCommand}" />
+                            <MenuFlyoutItem Text="Save Page As... (Ctrl+S)" Command="{x:Bind ViewModel.SavePageCommand}" />
+                            <MenuFlyoutItem Text="Open File... (Ctrl+O)" Command="{x:Bind ViewModel.OpenFileCommand}" />
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="Bookmarks (Ctrl+Shift+O)" Command="{x:Bind ViewModel.Sidebar.OpenBookmarksCommand}" />
                             <MenuFlyoutItem Text="History (Ctrl+H)" Command="{x:Bind ViewModel.Sidebar.OpenHistoryCommand}" />
@@ -306,9 +311,9 @@
                             <MenuFlyoutItem Text="Performance &amp; Memory..." Command="{x:Bind ViewModel.Sidebar.OpenPerformanceDialogCommand}" />
                             <MenuFlyoutItem Text="Settings (Ctrl+,)" Command="{x:Bind ViewModel.OpenSettingsDialogCommand}" />
                             <MenuFlyoutSeparator />
-                            <MenuFlyoutItem Text="Zoom In" Command="{x:Bind ViewModel.ZoomInCommand}" />
-                            <MenuFlyoutItem Text="Zoom Out" Command="{x:Bind ViewModel.ZoomOutCommand}" />
-                            <MenuFlyoutItem Text="Reset Zoom" Command="{x:Bind ViewModel.ZoomResetCommand}" />
+                            <MenuFlyoutItem Text="Zoom In (Ctrl++)" Command="{x:Bind ViewModel.ZoomInCommand}" />
+                            <MenuFlyoutItem Text="Zoom Out (Ctrl+-)" Command="{x:Bind ViewModel.ZoomOutCommand}" />
+                            <MenuFlyoutItem Text="Reset Zoom (Ctrl+0)" Command="{x:Bind ViewModel.ZoomResetCommand}" />
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="Toggle Full Screen (F11)" Command="{x:Bind ViewModel.ToggleFullScreenCommand}" />
                             <MenuFlyoutItem Text="Start Page" Click="MenuStartPage_Click" />
@@ -363,14 +368,14 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Button x:Name="FocusPrimaryPaneBtn" Padding="8,3" CornerRadius="4" FontSize="11.5" Click="FocusPrimaryPaneBtn_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button x:Name="FocusPrimaryPaneBtn" Style="{StaticResource SubtleStripButtonStyle}" Click="FocusPrimaryPaneBtn_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <Ellipse Width="6" Height="6" Fill="{ThemeResource AccentBrush}" Visibility="{x:Bind ViewModel.IsPrimaryPaneFocused, Mode=OneWay}" />
                                     <TextBlock Text="Left / Primary" />
                                 </StackPanel>
                             </Button>
-                            <Button x:Name="FocusSecondaryPaneBtn" Padding="8,3" CornerRadius="4" FontSize="11.5" Click="FocusSecondaryPaneBtn_Click">
+                            <Button x:Name="FocusSecondaryPaneBtn" Style="{StaticResource SubtleStripButtonStyle}" Click="FocusSecondaryPaneBtn_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                     <Ellipse Width="6" Height="6" Fill="{ThemeResource AccentBrush}" Visibility="{x:Bind ViewModel.IsSecondaryPaneFocused, Mode=OneWay}" />
                                     <TextBlock Text="Right / Secondary" />
@@ -378,9 +383,9 @@
                             </Button>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                            <Button Padding="8,3" CornerRadius="4" FontSize="11.5" Content="Layout" Command="{x:Bind ViewModel.ToggleSplitOrientationCommand}" />
-                            <Button Padding="8,3" CornerRadius="4" FontSize="11.5" Content="Swap" Command="{x:Bind ViewModel.SwapSplitPanesCommand}" />
-                            <Button Padding="8,3" CornerRadius="4" FontSize="11.5" Content="Exit Split" Command="{x:Bind ViewModel.ExitSplitViewCommand}" />
+                            <Button Style="{StaticResource SubtleStripButtonStyle}" Content="Layout" Command="{x:Bind ViewModel.ToggleSplitOrientationCommand}" />
+                            <Button Style="{StaticResource SubtleStripButtonStyle}" Content="Swap" Command="{x:Bind ViewModel.SwapSplitPanesCommand}" />
+                            <Button Style="{StaticResource SubtleStripButtonStyle}" Content="Exit Split" Command="{x:Bind ViewModel.ExitSplitViewCommand}" />
                         </StackPanel>
                     </Grid>
                 </Border>
@@ -453,9 +458,9 @@
                                 Foreground="{ThemeResource TextSecondaryBrush}"
                                 HorizontalAlignment="Center" />
                             <Border
-                                Width="500"
-                                HorizontalAlignment="Center"
-                                CornerRadius="8"
+                                MaxWidth="500"
+                                HorizontalAlignment="Stretch"
+                                CornerRadius="{StaticResource SurfaceCornerRadius}"
                                 Background="{ThemeResource SurfaceElevatedBrush}"
                                 BorderBrush="{ThemeResource HairlineBorderBrush}"
                                 BorderThickness="1"
@@ -475,9 +480,8 @@
                                     <TextBox
                                         x:Name="StartSearchBox"
                                         Grid.Column="1"
+                                        Style="{StaticResource TransparentInputTextBoxStyle}"
                                         PlaceholderText="Search or enter URL..."
-                                        BorderThickness="0"
-                                        Background="Transparent"
                                         FontSize="14"
                                         Padding="4,10"
                                         KeyDown="StartSearchBox_KeyDown" />
@@ -546,7 +550,7 @@
                     <Grid
                         x:Name="ErrorOverlay"
                         Background="{ThemeResource ShellBackgroundBrush}"
-                        Visibility="{x:Bind ViewModel.HasError, Mode=OneWay}">
+                        Visibility="Collapsed">
                         <StackPanel
                             MaxWidth="460"
                             VerticalAlignment="Center"
@@ -588,7 +592,7 @@
                     <Grid
                         x:Name="ReaderOverlay"
                         Background="{ThemeResource ShellBackgroundBrush}"
-                        Visibility="{x:Bind ViewModel.IsReaderModeOpen, Mode=OneWay}">
+                        Visibility="Collapsed">
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="*" />
@@ -607,10 +611,10 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="Reader Mode" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                    <Button Content="A-" FontSize="12" Padding="8,4" Command="{x:Bind ViewModel.DecreaseReaderFontCommand}" />
-                                    <Button Content="A+" FontSize="12" Padding="8,4" Command="{x:Bind ViewModel.IncreaseReaderFontCommand}" />
-                                    <Button Content="Theme" FontSize="12" Padding="8,4" Command="{x:Bind ViewModel.ToggleReaderThemeCommand}" />
-                                    <Button Content="Exit Reader" FontSize="12" Padding="8,4" Command="{x:Bind ViewModel.ToggleReaderModeCommand}" />
+                                    <Button Style="{StaticResource SubtleStripButtonStyle}" Content="A-" Command="{x:Bind ViewModel.DecreaseReaderFontCommand}" />
+                                    <Button Style="{StaticResource SubtleStripButtonStyle}" Content="A+" Command="{x:Bind ViewModel.IncreaseReaderFontCommand}" />
+                                    <Button Style="{StaticResource SubtleStripButtonStyle}" Content="Theme" Command="{x:Bind ViewModel.ToggleReaderThemeCommand}" />
+                                    <Button Style="{StaticResource SubtleStripButtonStyle}" Content="Exit Reader" Command="{x:Bind ViewModel.ToggleReaderModeCommand}" />
                                 </StackPanel>
                             </Grid>
                         </Border>
@@ -623,17 +627,20 @@
                         x:Name="FindBarBorder"
                         HorizontalAlignment="Right"
                         VerticalAlignment="Top"
-                        Margin="0,12,16,0"
+                        Margin="16,12,16,0"
                         Padding="10,6"
-                        CornerRadius="8"
+                        CornerRadius="{StaticResource SurfaceCornerRadius}"
                         Background="{ThemeResource SurfaceElevatedBrush}"
                         BorderBrush="{ThemeResource HairlineBorderBrush}"
                         BorderThickness="1"
-                        Visibility="{x:Bind ViewModel.IsFindBarOpen, Mode=OneWay}">
+                        Visibility="Collapsed">
                         <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <TextBox
                                 x:Name="FindTextBox"
-                                Width="200"
+                                Style="{StaticResource TransparentInputTextBoxStyle}"
+                                Width="190"
+                                Padding="4,4"
+                                VerticalAlignment="Center"
                                 PlaceholderText="Find in page..."
                                 Text="{x:Bind ViewModel.FindQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                 KeyDown="FindTextBox_KeyDown" />
@@ -643,10 +650,10 @@
                                 Foreground="{ThemeResource TextSecondaryBrush}"
                                 VerticalAlignment="Center"
                                 MinWidth="40" />
-                            <Button Style="{StaticResource ToolbarIconButtonStyle}" Command="{x:Bind ViewModel.FindPreviousCommand}" ToolTipService.ToolTip="Previous">
+                            <Button Style="{StaticResource ToolbarIconButtonStyle}" Command="{x:Bind ViewModel.FindPreviousCommand}" ToolTipService.ToolTip="Previous (Shift+Enter / Shift+F3)">
                                 <FontIcon Glyph="&#xE70E;" FontSize="11" />
                             </Button>
-                            <Button Style="{StaticResource ToolbarIconButtonStyle}" Command="{x:Bind ViewModel.FindNextCommand}" ToolTipService.ToolTip="Next">
+                            <Button Style="{StaticResource ToolbarIconButtonStyle}" Command="{x:Bind ViewModel.FindNextCommand}" ToolTipService.ToolTip="Next (Enter / F3)">
                                 <FontIcon Glyph="&#xE70D;" FontSize="11" />
                             </Button>
                             <Button Style="{StaticResource ToolbarIconButtonStyle}" Command="{x:Bind ViewModel.CloseFindBarCommand}" ToolTipService.ToolTip="Close (Esc)">
@@ -660,14 +667,15 @@
                         x:Name="SuggestionsOverlay"
                         HorizontalAlignment="Center"
                         VerticalAlignment="Top"
-                        Width="600"
+                        MaxWidth="600"
+                        MinWidth="260"
                         MaxHeight="320"
-                        Margin="0,4,0,0"
-                        CornerRadius="8"
+                        Margin="16,4,16,0"
+                        CornerRadius="{StaticResource SurfaceCornerRadius}"
                         Background="{ThemeResource SurfaceElevatedBrush}"
                         BorderBrush="{ThemeResource HairlineBorderBrush}"
                         BorderThickness="1"
-                        Visibility="{x:Bind ViewModel.IsSuggestionsOpen, Mode=OneWay}">
+                        Visibility="Collapsed">
                         <ListView
                             x:Name="SuggestionsList"
                             ItemsSource="{x:Bind ViewModel.Suggestions}"
@@ -692,20 +700,20 @@
                         </ListView>
                     </Border>
 
-                    <!-- Command Palette (Ctrl+K) Overlay -->
+                    <!-- Command Palette Overlay -->
                     <Grid
                         x:Name="CommandPaletteOverlay"
                         Background="#66000000"
-                        Visibility="{x:Bind ViewModel.IsCommandPaletteOpen, Mode=OneWay}"
+                        Visibility="Collapsed"
                         PointerPressed="CommandPaletteBackdrop_PointerPressed"
                         PreviewKeyDown="CommandPaletteOverlay_PreviewKeyDown">
                         <Border
-                            HorizontalAlignment="Center"
+                            HorizontalAlignment="Stretch"
                             VerticalAlignment="Top"
-                            Width="540"
+                            MaxWidth="540"
                             MaxHeight="420"
-                            Margin="0,36,0,0"
-                            CornerRadius="10"
+                            Margin="20,36,20,0"
+                            CornerRadius="{StaticResource OverlayCornerRadius}"
                             Background="{ThemeResource SurfaceElevatedBrush}"
                             BorderBrush="{ThemeResource HairlineBorderBrush}"
                             BorderThickness="1">
@@ -726,16 +734,16 @@
                                     <TextBox
                                         x:Name="CommandPaletteInput"
                                         Grid.Column="1"
+                                        Style="{StaticResource TransparentInputTextBoxStyle}"
                                         Text="{x:Bind ViewModel.CommandPaletteQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                         PlaceholderText="Jump to tab, bookmark, history, or action..."
-                                        BorderThickness="0"
-                                        Background="Transparent"
                                         FontSize="13.5"
+                                        Padding="2,5"
                                         KeyDown="CommandPaletteInput_KeyDown" />
                                     <Border
                                         Grid.Column="2"
                                         Padding="6,2"
-                                        CornerRadius="4"
+                                        CornerRadius="{StaticResource CompactCornerRadius}"
                                         Background="{ThemeResource SurfaceHoverBrush}"
                                         VerticalAlignment="Center">
                                         <TextBlock Text="Esc" FontSize="10.5" Foreground="{ThemeResource TextSecondaryBrush}" />
@@ -767,6 +775,16 @@
                                         </DataTemplate>
                                     </ListView.ItemTemplate>
                                 </ListView>
+
+                                <TextBlock
+                                    x:Name="CommandPaletteEmptyText"
+                                    Grid.Row="2"
+                                    Margin="16,28"
+                                    HorizontalAlignment="Center"
+                                    Text="No matching tabs, bookmarks, history, or commands"
+                                    FontSize="12.5"
+                                    Foreground="{ThemeResource TextMutedBrush}"
+                                    Visibility="{x:Bind ViewModel.HasEmptyCommandPaletteResults, Mode=OneWay}" />
                             </Grid>
                         </Border>
                     </Grid>

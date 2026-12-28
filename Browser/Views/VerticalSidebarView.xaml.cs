@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 using Browser.Core.Tabs;
+using Browser.UI;
 using Browser.ViewModels;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -11,7 +13,9 @@ namespace Browser.Views;
 
 public sealed partial class VerticalSidebarView : UserControl
 {
+    private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
     private Guid? _draggedTabId;
+    private Func<ContentDialog, Task<ContentDialogResult>>? _modalDialogHost;
 
     public SidebarViewModel ViewModel { get; private set; } = null!;
 
@@ -20,10 +24,31 @@ public sealed partial class VerticalSidebarView : UserControl
         InitializeComponent();
     }
 
-    public void Bind(SidebarViewModel viewModel)
+    public void Bind(SidebarViewModel viewModel, Func<ContentDialog, Task<ContentDialogResult>>? modalDialogHost = null)
     {
         ViewModel = viewModel;
+        _modalDialogHost = modalDialogHost;
+        ViewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(SidebarViewModel.IsExpanded))
+            {
+                UIElement header = ViewModel.IsExpanded ? ExpandedHeaderGrid : CollapsedHeaderStack;
+                MotionSystem.AnimateFadeSlideIn(header, fromOffsetY: 0, durationMs: MotionSystem.HoverDurationMs);
+            }
+        };
         Bindings.Update();
+    }
+
+    private Task<ContentDialogResult> ShowDialogSerializedAsync(ContentDialog dialog)
+    {
+        if (_modalDialogHost is not null)
+        {
+            return _modalDialogHost(dialog);
+        }
+
+        dialog.XamlRoot = XamlRoot;
+        dialog.RequestedTheme = ActualTheme;
+        return dialog.ShowAsync().AsTask();
     }
 
     private void SpaceSwitcherBtn_Click(object sender, RoutedEventArgs e)
@@ -77,7 +102,7 @@ public sealed partial class VerticalSidebarView : UserControl
             RequestedTheme = ActualTheme
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await ShowDialogSerializedAsync(dialog) == ContentDialogResult.Primary)
         {
             ViewModel.CreateSpace(input.Text);
         }
@@ -97,7 +122,7 @@ public sealed partial class VerticalSidebarView : UserControl
             RequestedTheme = ActualTheme
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await ShowDialogSerializedAsync(dialog) == ContentDialogResult.Primary)
         {
             ViewModel.RenameActiveSpace(input.Text);
         }
@@ -160,7 +185,7 @@ public sealed partial class VerticalSidebarView : UserControl
             RequestedTheme = ActualTheme
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await ShowDialogSerializedAsync(dialog) == ContentDialogResult.Primary)
         {
             ViewModel.RenameGroup(group.Id, input.Text);
         }
@@ -199,14 +224,19 @@ public sealed partial class VerticalSidebarView : UserControl
     {
         if (sender is Grid grid)
         {
-            if (grid.DataContext is TabItemViewModel { IsActive: false })
+            if (grid.DataContext is TabItemViewModel { IsActive: false } &&
+                Resources.TryGetValue("SurfaceHoverBrush", out var hoverRes) ||
+                Application.Current.Resources.TryGetValue("SurfaceHoverBrush", out hoverRes))
             {
-                grid.Background = (Brush)Application.Current.Resources["SurfaceHoverBrush"];
+                if (grid.DataContext is TabItemViewModel { IsActive: false } && hoverRes is Brush hoverBrush)
+                {
+                    grid.Background = hoverBrush;
+                }
             }
 
             if (grid.FindName("CloseTabBtn") is Button btn)
             {
-                btn.Opacity = 1.0;
+                MotionSystem.AnimateOpacity(btn, 1.0, MotionSystem.HoverDurationMs);
             }
         }
     }
@@ -215,10 +245,10 @@ public sealed partial class VerticalSidebarView : UserControl
     {
         if (sender is Grid grid)
         {
-            grid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            grid.Background = TransparentBrush;
             if (grid.FindName("CloseTabBtn") is Button btn)
             {
-                btn.Opacity = 0.0;
+                MotionSystem.AnimateOpacity(btn, 0.0, MotionSystem.HoverDurationMs);
             }
         }
     }
@@ -336,7 +366,7 @@ public sealed partial class VerticalSidebarView : UserControl
             RequestedTheme = ActualTheme
         };
 
-        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        if (await ShowDialogSerializedAsync(dialog) == ContentDialogResult.Primary)
         {
             var title = string.IsNullOrWhiteSpace(input.Text) ? "Group" : input.Text;
             ViewModel.CreateGroupForTab(tabId, title);

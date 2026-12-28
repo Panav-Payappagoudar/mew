@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -12,9 +14,11 @@ using Browser.Core.Navigation;
 using Browser.Core.ReaderMode;
 using Browser.Core.Storage;
 using Browser.Core.Tabs;
+using Browser.Core.Utilities;
 using Browser.Downloads;
 using Browser.Privacy;
 using Browser.Services;
+using Browser.UI;
 using Browser.ViewModels;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI;
@@ -26,7 +30,9 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
 using Windows.Graphics;
+using Windows.Storage.Pickers;
 using Windows.System;
+using WinRT.Interop;
 
 namespace Browser.Views;
 
@@ -48,21 +54,31 @@ public sealed partial class MainWindow : Window
     private readonly PrivacyService _privacyService;
     private readonly DownloadManagerService _downloadManager;
     private readonly TabLifecycleCoordinator _lifecycleCoordinator;
+    private readonly Action _openNewWindowAction;
     private readonly Action _openPrivateWindowAction;
+    private readonly Func<int> _openWindowCountProvider;
+    private readonly bool _persistWindowPlacement;
+    private readonly int _initialWindowIndex;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<MainWindow> _logger;
     private readonly Dictionary<Guid, WebView2TabHost> _tabHosts = new();
-
     private readonly SemaphoreSlim _dialogGate = new(1, 1);
+    private readonly Debouncer _placementDebouncer = new(TimeSpan.FromMilliseconds(600));
+    private readonly WindowPlacementHelper _placementHelper;
+
     private WebView2? _readerWebView;
     private ExtractedArticle? _currentReaderArticle;
+    private WeakReference<Control>? _preOverlayFocus;
     private bool _isAddressBoxFocused;
+    private bool _isAddressBoxPointerOver;
     private bool _isDraggingSplitter;
     private double _splitterStartPos;
     private double _splitterStartRatio;
     private bool _isClosed;
     private bool _privateCleanupCompleted;
     private bool _dpiHooked;
+    private bool _wasMaximizedBeforeFullScreen;
+    private int _activeModalDialogCount;
 
     public MainWindowViewModel ViewModel { get; }
 
@@ -83,7 +99,11 @@ public sealed partial class MainWindow : Window
         WebResourceBlockerService blockerService,
         PrivacyService privacyService,
         DownloadManagerService downloadManager,
+        Action openNewWindowAction,
         Action openPrivateWindowAction,
+        Func<int> openWindowCountProvider,
+        bool persistWindowPlacement,
+        int initialWindowIndex,
         ILoggerFactory loggerFactory)
     {
         _sessionContext = sessionContext;
@@ -102,11 +122,18 @@ public sealed partial class MainWindow : Window
         _blockerService = blockerService;
         _privacyService = privacyService;
         _downloadManager = downloadManager;
+        _openNewWindowAction = openNewWindowAction;
         _openPrivateWindowAction = openPrivateWindowAction;
+        _openWindowCountProvider = openWindowCountProvider;
+        _persistWindowPlacement = persistWindowPlacement;
+        _initialWindowIndex = initialWindowIndex;
         _loggerFactory = loggerFactory;
         _logger = loggerFactory.CreateLogger<MainWindow>();
 
         InitializeComponent();
+
+        _placementHelper = new WindowPlacementHelper(this);
+        _placementHelper.DpiChanged += () => DispatcherQueue.TryEnqueue(UpdateTitleBarPassthroughRegions);
 
         _lifecycleCoordinator = new TabLifecycleCoordinator(
             ViewModel.TabManager,
@@ -124,10 +151,9 @@ public sealed partial class MainWindow : Window
             },
             () => ViewModel.Sidebar.RefreshFromManager());
 
-        SidebarView.Bind(ViewModel.Sidebar);
+        SidebarView.Bind(ViewModel.Sidebar, ShowModalDialogAsync);
         ConfigureWindowChrome();
         WireViewModelAndTabEvents();
-        RegisterKeyboardAccelerators();
 
         ApplyTheme(_settings.Theme);
         TitleBarGrid.SizeChanged += (_, _) => UpdateTitleBarPassthroughRegions();
@@ -137,11 +163,14 @@ public sealed partial class MainWindow : Window
             {
                 _dpiHooked = true;
                 root.Changed += (_, _) => UpdateTitleBarPassthroughRegions();
-                UpdateTitleBarPassthroughRegions();
             }
+            UpdateTitleBarPassthroughRegions();
+            RestoreFocusToActiveTabContent();
         };
+
         if (AppWindow is { } appWin)
         {
+            appWin.Changed += OnAppWindowChanged;
             appWin.Closing += OnAppWindowClosing;
         }
         Closed += OnWindowClosed;
@@ -178,7 +207,7 @@ public sealed partial class MainWindow : Window
         try
         {
             await host.NavigateAsync(url);
-            using var cts = new System.Threading.CancellationTokenSource(timeoutMs);
+            using var cts = new CancellationTokenSource(timeoutMs);
             using var reg = cts.Token.Register(() => tcs.TrySetResult("Timeout"));
             return await tcs.Task;
         }
@@ -197,6 +226,32 @@ public sealed partial class MainWindow : Window
     public ProcessMemoryProfiler MemoryProfiler => _memoryProfiler;
     public DownloadManagerService DownloadManager => _downloadManager;
     public IWebView2EnvironmentService EnvironmentService => _environmentService;
+    public double WindowRasterizationScale => _placementHelper.CurrentScale;
+
+    public bool SimulateShellCommandForVerification(BrowserShortcutCommand command)
+    {
+        ExecuteShortcutCommand(command);
+        return true;
+    }
+
+    public async Task<(double avgOpenMs, double maxOpenMs)> MeasureMenuOpenLatencyForVerificationAsync(int cycles)
+    {
+        var times = new List<double>();
+        for (int i = 0; i < cycles; i++)
+        {
+            var sw = Stopwatch.StartNew();
+            if (MenuButton.Flyout is { } flyout)
+            {
+                flyout.ShowAt(MenuButton);
+                await Task.Delay(35);
+                sw.Stop();
+                times.Add(sw.Elapsed.TotalMilliseconds);
+                flyout.Hide();
+                await Task.Delay(25);
+            }
+        }
+        return times.Count == 0 ? (0, 0) : (times.Average(), times.Max());
+    }
 
     private void ConfigureWindowChrome()
     {
@@ -205,7 +260,7 @@ public sealed partial class MainWindow : Window
 
         if (AppWindow is { } appWindow)
         {
-            appWindow.Resize(new SizeInt32(1340, 860));
+            appWindow.TitleBar.PreferredHeightOption = TitleBarHeightOption.Tall;
             appWindow.Title = _sessionContext.IsPrivateWindow ? "Mew (Private)" : "Mew";
 
             var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Mew.ico");
@@ -214,10 +269,28 @@ public sealed partial class MainWindow : Window
                 appWindow.SetIcon(iconPath);
             }
 
-            if (appWindow.TitleBar.RightInset > 0 && Content?.XamlRoot is { } root)
+            WindowPlacementState? saved = _persistWindowPlacement ? _settingsStore.LoadWindowPlacement() : null;
+            if (_initialWindowIndex > 0 && saved is { IsMaximized: false })
             {
-                RightCaptionInsetColumn.Width = new GridLength(appWindow.TitleBar.RightInset / root.RasterizationScale);
+                int cascade = 28 * ((_initialWindowIndex - 1) % 6 + 1);
+                saved = saved with { X = saved.X + cascade, Y = saved.Y + cascade };
             }
+            else if (_initialWindowIndex > 0 && saved is null)
+            {
+                var wa = _placementHelper.GetPrimaryOrWindowWorkArea();
+                double sc = _placementHelper.CurrentScale;
+                int defW = (int)Math.Round(WindowPlacementCalculator.DefaultWidth * sc);
+                int defH = (int)Math.Round(WindowPlacementCalculator.DefaultHeight * sc);
+                int offset = 28 * (_initialWindowIndex % 6);
+                saved = new WindowPlacementState(
+                    wa.X + Math.Max(0, (wa.Width - defW) / 2) + offset,
+                    wa.Y + Math.Max(0, (wa.Height - defH) / 2) + offset,
+                    defW,
+                    defH,
+                    IsMaximized: false);
+            }
+
+            _placementHelper.ApplyInitialPlacement(appWindow, saved);
         }
     }
 
@@ -258,6 +331,9 @@ public sealed partial class MainWindow : Window
                 _privacyService.ApplyProfileAndSecuritySettings(core, _sessionContext.IsPrivateWindow);
             }
         }
+
+        UpdateAddressBarVisualState();
+        UpdateSplitPaneButtonStyles();
     }
 
     private void WireViewModelAndTabEvents()
@@ -276,7 +352,21 @@ public sealed partial class MainWindow : Window
                 await NavigateTabAsync(tab.Id, tab.Url);
             }
         };
+        ViewModel.HardReloadRequested += async id =>
+        {
+            if (_tabHosts.TryGetValue(id, out var h))
+            {
+                await h.HardReloadAsync();
+            }
+            else if (ViewModel.TabManager.Tabs.FirstOrDefault(t => t.Id == id) is { IsBlankStartPage: false } tab)
+            {
+                await NavigateTabAsync(tab.Id, tab.Url);
+            }
+        };
         ViewModel.StopRequested += id => { if (_tabHosts.TryGetValue(id, out var h)) h.Stop(); };
+        ViewModel.PrintRequested += id => { if (_tabHosts.TryGetValue(id, out var h)) h.Print(); };
+        ViewModel.SavePageRequested += async id => { if (_tabHosts.TryGetValue(id, out var h)) await h.SavePageAsync(); };
+        ViewModel.OpenFileRequested += async () => await OpenLocalFileAsync();
         ViewModel.ZoomChangeRequested += async (id, factor) =>
         {
             if (_tabHosts.TryGetValue(id, out var h))
@@ -287,13 +377,20 @@ public sealed partial class MainWindow : Window
         ViewModel.FullScreenToggleRequested += SetWindowFullScreen;
         ViewModel.ToggleReaderModeRequested += ToggleReaderModeAsync;
         ViewModel.RefreshReaderHtmlRequested += RenderCurrentReaderArticleAsync;
-        ViewModel.SplitLayoutChanged += () => DispatcherQueue.TryEnqueue(ApplySplitLayout);
+        ViewModel.SplitLayoutChanged += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            ApplySplitLayout();
+            UpdateSplitPaneButtonStyles();
+        });
+        ViewModel.NewWindowRequested += () => _openNewWindowAction();
         ViewModel.NewPrivateWindowRequested += () => _openPrivateWindowAction();
-        ViewModel.OpenPrivacyDialogRequested += async () => await ShowPrivacyDialogAsync();
+        ViewModel.OpenPrivacyDialogRequested += async () => await ShowPrivacyDialogAsync(focusClearData: false);
         ViewModel.OpenSettingsDialogRequested += async () => await ShowSettingsDialogAsync();
         ViewModel.FocusAddressBarRequested += FocusAddressBar;
+        ViewModel.FocusSearchBarRequested += FocusSearchBar;
         ViewModel.OpenCommandPaletteRequested += () =>
         {
+            CaptureFocusBeforeOverlay();
             DispatcherQueue.TryEnqueue(() =>
             {
                 CommandPaletteList.SelectedIndex = ViewModel.PaletteItems.Count > 0 ? 0 : -1;
@@ -321,7 +418,10 @@ public sealed partial class MainWindow : Window
             {
                 h.StopFind();
             }
+            RestoreFocusAfterOverlay();
         };
+
+        ViewModel.PropertyChanged += OnViewModelOverlayPropertyChanged;
 
         ViewModel.Sidebar.ToggleMuteRequested += id =>
         {
@@ -361,201 +461,475 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    private void RegisterKeyboardAccelerators()
+    private void OnViewModelOverlayPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        AddAccelerator(VirtualKey.K, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.L, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Menu);
-        AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.R, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.R, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu);
-        AddAccelerator(VirtualKey.F5, VirtualKeyModifiers.None);
-        AddAccelerator(VirtualKey.Left, VirtualKeyModifiers.Menu);
-        AddAccelerator(VirtualKey.Right, VirtualKeyModifiers.Menu);
-        AddAccelerator(VirtualKey.T, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.N, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
-        AddAccelerator(VirtualKey.W, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.T, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
-        AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
-        AddAccelerator(VirtualKey.B, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.F, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.H, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.J, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.O, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
-        AddAccelerator(VirtualKey.Delete, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
-        AddAccelerator((VirtualKey)188, VirtualKeyModifiers.Control); // Ctrl+,
-        AddAccelerator((VirtualKey)220, VirtualKeyModifiers.Control); // Ctrl+\
-        AddAccelerator(VirtualKey.Tab, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.Tab, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
-        AddAccelerator(VirtualKey.PageDown, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.PageUp, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.F11, VirtualKeyModifiers.None);
-        AddAccelerator(VirtualKey.Add, VirtualKeyModifiers.Control);
-        AddAccelerator((VirtualKey)187, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.Subtract, VirtualKeyModifiers.Control);
-        AddAccelerator((VirtualKey)189, VirtualKeyModifiers.Control);
-        AddAccelerator(VirtualKey.Number0, VirtualKeyModifiers.Control);
-
-        for (int i = 0; i < 9; i++)
+        switch (e.PropertyName)
         {
-            AddAccelerator((VirtualKey)((int)VirtualKey.Number1 + i), VirtualKeyModifiers.Control);
+            case nameof(MainWindowViewModel.IsCommandPaletteOpen):
+                UpdateAnimatedOverlay(CommandPaletteOverlay, ViewModel.IsCommandPaletteOpen, slideOffsetY: -10, MotionSystem.OverlayDurationMs);
+                if (!ViewModel.IsCommandPaletteOpen)
+                {
+                    RestoreFocusAfterOverlay();
+                }
+                break;
+
+            case nameof(MainWindowViewModel.IsFindBarOpen):
+                UpdateAnimatedOverlay(FindBarBorder, ViewModel.IsFindBarOpen, slideOffsetY: -8, MotionSystem.OverlayDurationMs);
+                break;
+
+            case nameof(MainWindowViewModel.IsSuggestionsOpen):
+                UpdateAnimatedOverlay(SuggestionsOverlay, ViewModel.IsSuggestionsOpen, slideOffsetY: -6, MotionSystem.HoverDurationMs);
+                break;
+
+            case nameof(MainWindowViewModel.HasError):
+                UpdateAnimatedOverlay(ErrorOverlay, ViewModel.HasError, slideOffsetY: 0, MotionSystem.HoverDurationMs);
+                break;
+
+            case nameof(MainWindowViewModel.IsReaderModeOpen):
+                UpdateAnimatedOverlay(ReaderOverlay, ViewModel.IsReaderModeOpen, slideOffsetY: 0, MotionSystem.OverlayDurationMs);
+                if (!ViewModel.IsReaderModeOpen)
+                {
+                    RestoreFocusToActiveTabContent();
+                }
+                break;
         }
     }
 
-    private void AddAccelerator(VirtualKey key, VirtualKeyModifiers modifiers)
+    private static void UpdateAnimatedOverlay(UIElement element, bool show, double slideOffsetY, int durationMs)
     {
-        var accel = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
-        accel.Invoked += (_, args) =>
+        if (show)
         {
-            args.Handled = true;
-            HandleShellShortcut(key, modifiers);
-        };
-        RootGrid.KeyboardAccelerators.Add(accel);
+            element.IsHitTestVisible = true;
+            MotionSystem.AnimateFadeSlideIn(element, slideOffsetY, durationMs);
+        }
+        else
+        {
+            element.IsHitTestVisible = false;
+            MotionSystem.AnimateFadeOutAndCollapse(element, Math.Min(durationMs, MotionSystem.HoverDurationMs));
+        }
     }
 
-    private void HandleShellShortcut(VirtualKey key, VirtualKeyModifiers modifiers)
+    private static ShortcutModifiers GetCurrentModifiers()
     {
-        if (ViewModel.IsCommandPaletteOpen && !(modifiers == VirtualKeyModifiers.Control && key == VirtualKey.K))
+        var mods = ShortcutModifiers.None;
+        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        {
+            mods |= ShortcutModifiers.Control;
+        }
+        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        {
+            mods |= ShortcutModifiers.Shift;
+        }
+        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        {
+            mods |= ShortcutModifiers.Alt;
+        }
+        return mods;
+    }
+
+    private ShortcutFocusContext GetCurrentShortcutFocusContext()
+    {
+        if (_activeModalDialogCount > 0)
+        {
+            return ShortcutFocusContext.ModalDialogOpen;
+        }
+
+        if (Content?.XamlRoot is { } root)
+        {
+            if (VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0)
+            {
+                return ShortcutFocusContext.PopupMenuOpen;
+            }
+
+            var focused = FocusManager.GetFocusedElement(root);
+            if (ReferenceEquals(focused, FindTextBox))
+            {
+                return ShortcutFocusContext.FindBarInput;
+            }
+            if (focused is TextBox or PasswordBox or RichEditBox)
+            {
+                return ShortcutFocusContext.ShellTextInput;
+            }
+        }
+
+        return ShortcutFocusContext.WebPage;
+    }
+
+    private void ExecuteShortcutCommand(BrowserShortcutCommand command)
+    {
+        if (ViewModel.IsCommandPaletteOpen && command != BrowserShortcutCommand.OpenCommandPalette)
         {
             ViewModel.CloseCommandPaletteCommand.Execute(null);
         }
 
-        if (modifiers == VirtualKeyModifiers.Control)
+        switch (command)
         {
-            switch (key)
-            {
-                case VirtualKey.K:
-                    ViewModel.OpenCommandPaletteCommand.Execute(null);
-                    return;
-                case VirtualKey.L:
-                    FocusAddressBar();
-                    return;
-                case VirtualKey.D:
-                    ViewModel.ToggleBookmarkCommand.Execute(null);
-                    return;
-                case VirtualKey.R:
-                    ViewModel.ReloadOrStopCommand.Execute(null);
-                    return;
-                case VirtualKey.T:
-                    ViewModel.OpenNewTabCommand.Execute(null);
+            case BrowserShortcutCommand.NewTab:
+                ViewModel.OpenNewTabCommand.Execute(null);
+                DispatcherQueue.TryEnqueue(() =>
+                {
                     StartSearchBox.Text = string.Empty;
                     StartSearchBox.Focus(FocusState.Programmatic);
-                    return;
-                case VirtualKey.W:
+                });
+                break;
+            case BrowserShortcutCommand.CloseTab:
+                if (ViewModel.TabManager.Tabs.Count == 1 &&
+                    ViewModel.TabManager.ActiveTab is { IsBlankStartPage: true } &&
+                    _openWindowCountProvider() > 1)
+                {
+                    Close();
+                }
+                else
+                {
                     ViewModel.CloseActiveTabCommand.Execute(null);
-                    return;
-                case VirtualKey.B:
-                    ViewModel.Sidebar.ToggleExpandedCommand.Execute(null);
-                    return;
-                case VirtualKey.F:
-                    ViewModel.OpenFindBarCommand.Execute(null);
+                }
+                break;
+            case BrowserShortcutCommand.ReopenClosedTab:
+                ViewModel.ReopenClosedTabCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.DuplicateTab:
+                ViewModel.DuplicateActiveTabCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.NextTab:
+                ViewModel.TabManager.SelectNextTab();
+                break;
+            case BrowserShortcutCommand.PreviousTab:
+                ViewModel.TabManager.SelectPreviousTab();
+                break;
+            case BrowserShortcutCommand.SwitchToTab1:
+            case BrowserShortcutCommand.SwitchToTab2:
+            case BrowserShortcutCommand.SwitchToTab3:
+            case BrowserShortcutCommand.SwitchToTab4:
+            case BrowserShortcutCommand.SwitchToTab5:
+            case BrowserShortcutCommand.SwitchToTab6:
+            case BrowserShortcutCommand.SwitchToTab7:
+            case BrowserShortcutCommand.SwitchToTab8:
+                ViewModel.TabManager.SelectTabByIndex((int)command - (int)BrowserShortcutCommand.SwitchToTab1);
+                break;
+            case BrowserShortcutCommand.SwitchToLastTab:
+                ViewModel.TabManager.SelectTabByIndex(int.MaxValue);
+                break;
+            case BrowserShortcutCommand.FocusAddressBar:
+                FocusAddressBar();
+                break;
+            case BrowserShortcutCommand.FocusSearchBar:
+                FocusSearchBar();
+                break;
+            case BrowserShortcutCommand.Reload:
+                ViewModel.ReloadOrStopCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.HardReload:
+                ViewModel.HardReloadCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.FindOnPage:
+                CaptureFocusBeforeOverlay();
+                ViewModel.IsSuggestionsOpen = false;
+                ViewModel.OpenFindBarCommand.Execute(null);
+                DispatcherQueue.TryEnqueue(() =>
+                {
                     FindTextBox.Focus(FocusState.Programmatic);
                     FindTextBox.SelectAll();
-                    return;
-                case VirtualKey.H:
-                    _ = ShowLibraryDialogAsync("history");
-                    return;
-                case VirtualKey.J:
-                    _ = ShowLibraryDialogAsync("downloads");
-                    return;
-                case (VirtualKey)188:
-                    _ = ShowSettingsDialogAsync();
-                    return;
-                case (VirtualKey)220:
-                    ViewModel.ToggleSplitWithNewTabCommand.Execute(null);
-                    return;
-                case VirtualKey.Tab:
-                case VirtualKey.PageDown:
-                    ViewModel.TabManager.SelectNextTab();
-                    return;
-                case VirtualKey.Add:
-                case (VirtualKey)187:
-                    ViewModel.ZoomInCommand.Execute(null);
-                    return;
-                case VirtualKey.Subtract:
-                case (VirtualKey)189:
-                    ViewModel.ZoomOutCommand.Execute(null);
-                    return;
-                case VirtualKey.Number0:
-                    ViewModel.ZoomResetCommand.Execute(null);
-                    return;
-                case >= VirtualKey.Number1 and <= VirtualKey.Number8:
-                    ViewModel.TabManager.SelectTabByIndex((int)key - (int)VirtualKey.Number1);
-                    return;
-                case VirtualKey.Number9:
-                    ViewModel.TabManager.SelectTabByIndex(int.MaxValue);
-                    return;
-            }
-        }
-        else if (modifiers == (VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift))
-        {
-            switch (key)
-            {
-                case VirtualKey.N:
-                    _openPrivateWindowAction();
-                    return;
-                case VirtualKey.T:
-                    ViewModel.ReopenClosedTabCommand.Execute(null);
-                    return;
-                case VirtualKey.D:
-                    ViewModel.DuplicateActiveTabCommand.Execute(null);
-                    return;
-                case VirtualKey.O:
-                    _ = ShowLibraryDialogAsync("bookmarks");
-                    return;
-                case VirtualKey.Delete:
-                    _ = ShowPrivacyDialogAsync();
-                    return;
-                case VirtualKey.Tab:
-                case VirtualKey.PageUp:
-                    ViewModel.TabManager.SelectPreviousTab();
-                    return;
-            }
-        }
-        else if (modifiers == VirtualKeyModifiers.Menu)
-        {
-            switch (key)
-            {
-                case VirtualKey.D:
-                    FocusAddressBar();
-                    return;
-                case VirtualKey.Left:
-                    ViewModel.GoBackCommand.Execute(null);
-                    return;
-                case VirtualKey.Right:
-                    ViewModel.GoForwardCommand.Execute(null);
-                    return;
-            }
-        }
-        else if (modifiers == (VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu) && key == VirtualKey.R)
-        {
-            ViewModel.ToggleReaderModeCommand.Execute(null);
-        }
-        else if (modifiers == VirtualKeyModifiers.None && key is VirtualKey.F5 or VirtualKey.F11)
-        {
-            if (key == VirtualKey.F5)
-                ViewModel.ReloadOrStopCommand.Execute(null);
-            else
+                });
+                break;
+            case BrowserShortcutCommand.FindNext:
+                if (!ViewModel.IsFindBarOpen)
+                {
+                    ExecuteShortcutCommand(BrowserShortcutCommand.FindOnPage);
+                }
+                else
+                {
+                    ViewModel.FindNextCommand.Execute(null);
+                }
+                break;
+            case BrowserShortcutCommand.FindPrevious:
+                if (ViewModel.IsFindBarOpen)
+                {
+                    ViewModel.FindPreviousCommand.Execute(null);
+                }
+                break;
+            case BrowserShortcutCommand.BookmarkPage:
+                ViewModel.ToggleBookmarkCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.OpenBookmarks:
+                _ = ShowLibraryDialogAsync("bookmarks");
+                break;
+            case BrowserShortcutCommand.OpenHistory:
+                _ = ShowLibraryDialogAsync("history");
+                break;
+            case BrowserShortcutCommand.OpenDownloads:
+                _ = ShowLibraryDialogAsync("downloads");
+                break;
+            case BrowserShortcutCommand.NewWindow:
+                _openNewWindowAction();
+                break;
+            case BrowserShortcutCommand.NewPrivateWindow:
+                _openPrivateWindowAction();
+                break;
+            case BrowserShortcutCommand.ToggleFullScreen:
                 ViewModel.ToggleFullScreenCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.ZoomIn:
+                ViewModel.ZoomInCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.ZoomOut:
+                ViewModel.ZoomOutCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.ResetZoom:
+                ViewModel.ZoomResetCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.Print:
+                ViewModel.PrintPageCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.SavePage:
+                ViewModel.SavePageCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.OpenFile:
+                _ = OpenLocalFileAsync();
+                break;
+            case BrowserShortcutCommand.ClearBrowsingData:
+                _ = ShowPrivacyDialogAsync(focusClearData: true);
+                break;
+            case BrowserShortcutCommand.GoBack:
+                ViewModel.GoBackCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.GoForward:
+                ViewModel.GoForwardCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.ToggleSidebar:
+                ViewModel.Sidebar.ToggleExpandedCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.ToggleSplitView:
+                ViewModel.ToggleSplitWithNewTabCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.ToggleReaderMode:
+                ViewModel.ToggleReaderModeCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.OpenSettings:
+                _ = ShowSettingsDialogAsync();
+                break;
+            case BrowserShortcutCommand.OpenCommandPalette:
+                ViewModel.IsSuggestionsOpen = false;
+                ViewModel.OpenCommandPaletteCommand.Execute(null);
+                break;
         }
+    }
+
+    private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key is VirtualKey.Control or VirtualKey.LeftControl or VirtualKey.RightControl or
+            VirtualKey.Shift or VirtualKey.LeftShift or VirtualKey.RightShift or
+            VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu or
+            VirtualKey.LeftWindows or VirtualKey.RightWindows)
+        {
+            return;
+        }
+
+        if (_activeModalDialogCount > 0 ||
+            (Content?.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0))
+        {
+            return;
+        }
+
+        if (e.Key == VirtualKey.Escape)
+        {
+            if (ViewModel.IsCommandPaletteOpen)
+            {
+                e.Handled = true;
+                ViewModel.CloseCommandPaletteCommand.Execute(null);
+                return;
+            }
+
+            if (ViewModel.IsSuggestionsOpen)
+            {
+                e.Handled = true;
+                DismissSuggestionsAndRestoreAddress();
+                return;
+            }
+
+            if (ViewModel.IsFindBarOpen)
+            {
+                e.Handled = true;
+                ViewModel.CloseFindBarCommand.Execute(null);
+                return;
+            }
+
+            if (ViewModel.IsReaderModeOpen)
+            {
+                e.Handled = true;
+                ViewModel.IsReaderModeOpen = false;
+                return;
+            }
+
+            if (ViewModel.IsLoading && ViewModel.FocusedTargetTab is { } tab && _tabHosts.TryGetValue(tab.Id, out var h))
+            {
+                e.Handled = true;
+                h.Stop();
+            }
+            return;
+        }
+
+        var mods = GetCurrentModifiers();
+        var context = GetCurrentShortcutFocusContext();
+        var cmd = ShortcutRegistry.Resolve((int)e.Key, mods, context, _settings.CommandPaletteShortcut);
+        if (cmd != BrowserShortcutCommand.None)
+        {
+            e.Handled = true;
+            ExecuteShortcutCommand(cmd);
+        }
+    }
+
+    private void EnsureNotFullScreenForOmnibox()
+    {
+        if (!ViewModel.IsFullScreen)
+        {
+            return;
+        }
+
+        if (ViewModel.FocusedTargetTab is { } tab &&
+            _tabHosts.TryGetValue(tab.Id, out var host) &&
+            host.Core is { ContainsFullScreenElement: true })
+        {
+            _ = host.ExecuteScriptRawAsync("document.exitFullscreen?.();");
+        }
+
+        ViewModel.ToggleFullScreenCommand.Execute(null);
     }
 
     private void FocusAddressBar()
     {
-        if (ViewModel.IsFullScreen)
-        {
-            ViewModel.ToggleFullScreenCommand.Execute(null);
-        }
-
+        EnsureNotFullScreenForOmnibox();
         AddressBox.Focus(FocusState.Programmatic);
         AddressBox.SelectAll();
+    }
+
+    private void FocusSearchBar()
+    {
+        EnsureNotFullScreenForOmnibox();
+        _isAddressBoxFocused = true;
+        AddressBox.Focus(FocusState.Programmatic);
+        ViewModel.AddressText = "? ";
+        AddressBox.SelectionStart = 2;
+        AddressBox.SelectionLength = 0;
+        ViewModel.UpdateSuggestions("? ");
+    }
+
+    private void CaptureFocusBeforeOverlay()
+    {
+        if (Content?.XamlRoot is { } root &&
+            FocusManager.GetFocusedElement(root) is Control ctrl &&
+            !ReferenceEquals(ctrl, CommandPaletteInput) &&
+            !ReferenceEquals(ctrl, FindTextBox))
+        {
+            _preOverlayFocus = new WeakReference<Control>(ctrl);
+        }
+    }
+
+    private void RestoreFocusAfterOverlay()
+    {
+        if (_preOverlayFocus is not null && _preOverlayFocus.TryGetTarget(out var ctrl) && ctrl.IsLoaded)
+        {
+            _preOverlayFocus = null;
+            ctrl.Focus(FocusState.Programmatic);
+            return;
+        }
+
+        _preOverlayFocus = null;
+        RestoreFocusToActiveTabContent();
+    }
+
+    private void RestoreFocusToActiveTabContent()
+    {
+        if (_isClosed || _activeModalDialogCount > 0 || ViewModel.IsCommandPaletteOpen || _isAddressBoxFocused)
+        {
+            return;
+        }
+
+        if (Content?.XamlRoot is { } root && ReferenceEquals(FocusManager.GetFocusedElement(root), FindTextBox))
+        {
+            return;
+        }
+
+        var targetTab = ViewModel.FocusedTargetTab;
+        if (targetTab is null) return;
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed || _activeModalDialogCount > 0 || ViewModel.IsCommandPaletteOpen || _isAddressBoxFocused)
+            {
+                return;
+            }
+
+            if (targetTab.IsBlankStartPage && !ViewModel.SplitView.IsEnabled)
+            {
+                StartSearchBox.Focus(FocusState.Programmatic);
+            }
+            else if (_tabHosts.TryGetValue(targetTab.Id, out var host) &&
+                     host.Control is { Visibility: Visibility.Visible } ctrl)
+            {
+                ctrl.Focus(FocusState.Programmatic);
+            }
+        });
     }
 
     private void SetWindowFullScreen(bool fullScreen)
     {
         if (AppWindow is null) return;
-        AppWindow.SetPresenter(fullScreen ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
-        TitleBarRow.Height = fullScreen ? new GridLength(0) : new GridLength(44);
+
+        if (fullScreen)
+        {
+            _wasMaximizedBeforeFullScreen = AppWindow.Presenter is OverlappedPresenter p &&
+                                            p.State == OverlappedPresenterState.Maximized;
+            AppWindow.SetPresenter(AppWindowPresenterKind.FullScreen);
+            TitleBarRow.Height = new GridLength(0);
+        }
+        else
+        {
+            AppWindow.SetPresenter(AppWindowPresenterKind.Overlapped);
+            TitleBarRow.Height = new GridLength(46);
+            if (_wasMaximizedBeforeFullScreen && AppWindow.Presenter is OverlappedPresenter overlapped)
+            {
+                overlapped.Maximize();
+            }
+            UpdateTitleBarPassthroughRegions();
+        }
+    }
+
+    private async Task OpenLocalFileAsync()
+    {
+        if (_isClosed) return;
+        try
+        {
+            var picker = new FileOpenPicker
+            {
+                ViewMode = PickerViewMode.List,
+                SuggestedStartLocation = PickerLocationId.DocumentsLibrary
+            };
+            picker.FileTypeFilter.Add(".html");
+            picker.FileTypeFilter.Add(".htm");
+            picker.FileTypeFilter.Add(".pdf");
+            picker.FileTypeFilter.Add(".svg");
+            picker.FileTypeFilter.Add(".txt");
+            picker.FileTypeFilter.Add(".png");
+            picker.FileTypeFilter.Add(".jpg");
+            picker.FileTypeFilter.Add("*");
+
+            var hwnd = WindowNative.GetWindowHandle(this);
+            InitializeWithWindow.Initialize(picker, hwnd);
+
+            var file = await picker.PickSingleFileAsync();
+            if (file is not null && !string.IsNullOrWhiteSpace(file.Path))
+            {
+                var uri = new Uri(file.Path).AbsoluteUri;
+                await ViewModel.SubmitAddressAsync(uri);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Open file picker failed");
+        }
     }
 
     private async Task NavigateTabAsync(Guid tabId, string url)
@@ -601,7 +975,8 @@ public sealed partial class MainWindow : Window
             () => Content?.XamlRoot,
             _loggerFactory.CreateLogger<WebView2TabHost>(),
             isPriv,
-            profileName);
+            profileName,
+            () => _settings.CommandPaletteShortcut);
 
         host.StateChanged += h => DispatcherQueue.TryEnqueue(() => OnTabHostStateChanged(h));
         host.FaviconUpdated += (h, img, uri) => DispatcherQueue.TryEnqueue(() =>
@@ -651,7 +1026,15 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.FindStatusText = total == 0 ? "0 / 0" : $"{activeIdx + 1} / {total}";
         });
-        host.ShellShortcutPressed += (_, k, mods) => DispatcherQueue.TryEnqueue(() => HandleShellShortcut(k, mods));
+        host.ShellShortcutPressed += (_, k, mods) => DispatcherQueue.TryEnqueue(() =>
+        {
+            var context = GetCurrentShortcutFocusContext();
+            var cmd = ShortcutRegistry.Resolve((int)k, mods, context, _settings.CommandPaletteShortcut);
+            if (cmd != BrowserShortcutCommand.None)
+            {
+                ExecuteShortcutCommand(cmd);
+            }
+        });
         host.ProcessCrashed += (_, kind) => DispatcherQueue.TryEnqueue(() =>
         {
             ViewModel.ShowNavigationError(tab, new ErrorPageInfo(
@@ -724,6 +1107,7 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.SyncFromActiveTab(active, null, _isAddressBoxFocused);
             await NavigateTabAsync(active.Id, active.Url);
+            RestoreFocusToActiveTabContent();
             return;
         }
 
@@ -743,6 +1127,7 @@ public sealed partial class MainWindow : Window
         var focused = ViewModel.FocusedTargetTab ?? active;
         _tabHosts.TryGetValue(focused.Id, out var focusedHost);
         SyncAddressBarAndChrome(focused, focusedHost);
+        RestoreFocusToActiveTabContent();
     }
 
     private void SyncAddressBarAndChrome(BrowserTabModel tab, WebView2TabHost? host)
@@ -881,6 +1266,19 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void UpdateSplitPaneButtonStyles()
+    {
+        if (FocusPrimaryPaneBtn is null || FocusSecondaryPaneBtn is null) return;
+        if (TryGetThemeResource("AccentBrush", out var accentRes) &&
+            TryGetThemeResource("HairlineBorderBrush", out var hairlineRes) &&
+            accentRes is Brush accent &&
+            hairlineRes is Brush hairline)
+        {
+            FocusPrimaryPaneBtn.BorderBrush = ViewModel.IsPrimaryPaneFocused ? accent : hairline;
+            FocusSecondaryPaneBtn.BorderBrush = ViewModel.IsSecondaryPaneFocused ? accent : hairline;
+        }
+    }
+
     private void FocusPrimaryPaneBtn_Click(object sender, RoutedEventArgs e)
     {
         ViewModel.SplitView.SetFocusedPane(SplitPaneFocus.Primary);
@@ -889,6 +1287,7 @@ public sealed partial class MainWindow : Window
             _tabHosts.TryGetValue(t.Id, out var h);
             SyncAddressBarAndChrome(t, h);
         }
+        RestoreFocusToActiveTabContent();
     }
 
     private void FocusSecondaryPaneBtn_Click(object sender, RoutedEventArgs e)
@@ -899,6 +1298,7 @@ public sealed partial class MainWindow : Window
             _tabHosts.TryGetValue(t.Id, out var h);
             SyncAddressBarAndChrome(t, h);
         }
+        RestoreFocusToActiveTabContent();
     }
 
     private void SplitDividerBar_PointerPressed(object sender, PointerRoutedEventArgs e)
@@ -990,6 +1390,54 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (!_persistWindowPlacement || _isClosed) return;
+        if (!args.DidPositionChange && !args.DidSizeChange && !args.DidPresenterChange) return;
+        if (ViewModel.IsFullScreen) return;
+        if (sender.Presenter is OverlappedPresenter p && p.State == OverlappedPresenterState.Minimized) return;
+
+        _placementDebouncer.Schedule(() =>
+        {
+            SaveCurrentWindowPlacement();
+            return Task.CompletedTask;
+        });
+    }
+
+    private void SaveCurrentWindowPlacement()
+    {
+        if (!_persistWindowPlacement || AppWindow is null || ViewModel.IsFullScreen) return;
+        if (AppWindow.Presenter is OverlappedPresenter p && p.State == OverlappedPresenterState.Minimized)
+        {
+            return;
+        }
+
+        try
+        {
+            bool isMax = AppWindow.Presenter is OverlappedPresenter op && op.State == OverlappedPresenterState.Maximized;
+            if (isMax)
+            {
+                var existing = _settingsStore.LoadWindowPlacement();
+                if (existing is { Width: > 0, Height: > 0 })
+                {
+                    _settingsStore.SaveWindowPlacement(existing with { IsMaximized = true });
+                    return;
+                }
+            }
+
+            var pos = AppWindow.Position;
+            var size = AppWindow.Size;
+            if (size.Width > 0 && size.Height > 0)
+            {
+                _settingsStore.SaveWindowPlacement(new WindowPlacementState(pos.X, pos.Y, size.Width, size.Height, isMax));
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Failed persisting window placement");
+        }
+    }
+
     private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
         if (!_sessionContext.IsPrivateWindow || _privateCleanupCompleted)
@@ -1020,6 +1468,9 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        _placementDebouncer.Dispose();
+        SaveCurrentWindowPlacement();
+        _placementHelper.Dispose();
         _sessionContext.SessionPersistence?.SaveNow();
         _sessionContext.SessionPersistence?.Dispose();
         _lifecycleCoordinator.Dispose();
@@ -1047,110 +1498,104 @@ public sealed partial class MainWindow : Window
         return set;
     }
 
-    private async Task ShowPerformanceDialogAsync()
+    public async Task<ContentDialogResult> ShowModalDialogAsync(ContentDialog dialog)
     {
-        if (_isClosed || Content?.XamlRoot is null || !await _dialogGate.WaitAsync(0)) return;
+        if (_isClosed || Content?.XamlRoot is null || !await _dialogGate.WaitAsync(0))
+        {
+            return ContentDialogResult.None;
+        }
+
+        var prevFocus = FocusManager.GetFocusedElement(Content.XamlRoot) as Control;
+        ViewModel.IsSuggestionsOpen = false;
+        if (ViewModel.IsCommandPaletteOpen)
+        {
+            ViewModel.CloseCommandPaletteCommand.Execute(null);
+        }
+
+        _activeModalDialogCount++;
         try
         {
-            var dialog = new PerformanceDialog(_memoryProfiler, _lifecycleCoordinator, () => _tabHosts.Count)
-            {
-                XamlRoot = Content.XamlRoot,
-                RequestedTheme = RootGrid.RequestedTheme
-            };
-            await dialog.ShowAsync();
+            dialog.XamlRoot = Content.XamlRoot;
+            dialog.RequestedTheme = RootGrid.RequestedTheme;
+            double maxW = Math.Max(320, Content.XamlRoot.Size.Width - 36);
+            dialog.MaxWidth = Math.Min(dialog.MaxWidth > 0 && !double.IsInfinity(dialog.MaxWidth) ? dialog.MaxWidth : 600, maxW);
+            return await dialog.ShowAsync();
         }
         finally
         {
+            _activeModalDialogCount--;
             _dialogGate.Release();
+            if (!_isClosed)
+            {
+                if (prevFocus is not null && prevFocus.IsLoaded)
+                {
+                    prevFocus.Focus(FocusState.Programmatic);
+                }
+                else
+                {
+                    RestoreFocusToActiveTabContent();
+                }
+            }
         }
+    }
+
+    private async Task ShowPerformanceDialogAsync()
+    {
+        var dialog = new PerformanceDialog(_memoryProfiler, _lifecycleCoordinator, () => _tabHosts.Count);
+        await ShowModalDialogAsync(dialog);
     }
 
     private async Task ShowLibraryDialogAsync(string section)
     {
-        if (_isClosed || Content?.XamlRoot is null || !await _dialogGate.WaitAsync(0)) return;
-        try
-        {
-            var dialog = new LibraryDialog(
-                _bookmarkStore,
-                _historyStore,
-                _downloadManager,
-                async url =>
-                {
-                    var created = ViewModel.TabManager.CreateTab(url: url, title: url, activate: true, isPrivate: _sessionContext.IsPrivateWindow);
-                    await NavigateTabAsync(created.Id, url);
-                },
-                section)
+        var dialog = new LibraryDialog(
+            _bookmarkStore,
+            _historyStore,
+            _downloadManager,
+            async url =>
             {
-                XamlRoot = Content.XamlRoot,
-                RequestedTheme = RootGrid.RequestedTheme
-            };
-            await dialog.ShowAsync();
-            ViewModel.RefreshQuickPins();
-        }
-        finally
-        {
-            _dialogGate.Release();
-        }
+                var created = ViewModel.TabManager.CreateTab(url: url, title: url, activate: true, isPrivate: _sessionContext.IsPrivateWindow);
+                await NavigateTabAsync(created.Id, url);
+            },
+            section);
+        await ShowModalDialogAsync(dialog);
+        ViewModel.RefreshQuickPins();
     }
 
-    private async Task ShowPrivacyDialogAsync()
+    private async Task ShowPrivacyDialogAsync(bool focusClearData = false)
     {
-        if (_isClosed || Content?.XamlRoot is null || !await _dialogGate.WaitAsync(0)) return;
-        try
+        var tab = ViewModel.FocusedTargetTab;
+        WebView2TabHost? host = null;
+        if (tab is not null)
         {
-            var tab = ViewModel.FocusedTargetTab;
-            WebView2TabHost? host = null;
-            if (tab is not null)
-            {
-                _tabHosts.TryGetValue(tab.Id, out host);
-            }
+            _tabHosts.TryGetValue(tab.Id, out host);
+        }
 
-            var dialog = new PrivacyDialog(
-                _settings,
-                _settingsStore,
-                _filterEngine,
-                _filterUpdater,
-                _adBlockStore,
-                _permissionStore,
-                _privacyService,
-                host?.Core,
-                tab?.Url,
-                host?.BlockedRequestCount ?? 0)
-            {
-                XamlRoot = Content.XamlRoot,
-                RequestedTheme = RootGrid.RequestedTheme
-            };
-            await dialog.ShowAsync();
-            ViewModel.RefreshSiteShieldState(tab, host);
-            ViewModel.RefreshQuickPins();
-        }
-        finally
-        {
-            _dialogGate.Release();
-        }
+        var dialog = new PrivacyDialog(
+            _settings,
+            _settingsStore,
+            _filterEngine,
+            _filterUpdater,
+            _adBlockStore,
+            _permissionStore,
+            _privacyService,
+            host?.Core,
+            tab?.Url,
+            host?.BlockedRequestCount ?? 0,
+            focusClearData);
+        await ShowModalDialogAsync(dialog);
+        ViewModel.RefreshSiteShieldState(tab, host);
+        ViewModel.RefreshQuickPins();
     }
 
     private async Task ShowSettingsDialogAsync()
     {
-        if (_isClosed || Content?.XamlRoot is null || !await _dialogGate.WaitAsync(0)) return;
-        try
+        var dialog = new SettingsDialog(_settings);
+        if (await ShowModalDialogAsync(dialog) == ContentDialogResult.Primary)
         {
-            var dialog = new SettingsDialog(_settings)
-            {
-                XamlRoot = Content.XamlRoot,
-                RequestedTheme = RootGrid.RequestedTheme
-            };
-
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-            {
-                await _settingsStore.SaveAsync(_settings);
-                ApplyTheme(_settings.Theme);
-                _lifecycleCoordinator.SyncTimerState();
-            }
-        }
-        finally
-        {
-            _dialogGate.Release();
+            await _settingsStore.SaveAsync(_settings);
+            ApplyTheme(_settings.Theme);
+            _lifecycleCoordinator.SyncTimerState();
+            ViewModel.RefreshShortcutHints();
         }
     }
 
@@ -1168,27 +1613,17 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (!await _dialogGate.WaitAsync(0)) return;
-        try
+        var dialog = new ContentDialog
         {
-            var dialog = new ContentDialog
-            {
-                Title = "Open external link?",
-                Content = $"Allow this site to open \"{uri.Scheme}:\" link?\n{externalUri}",
-                PrimaryButtonText = "Open",
-                CloseButtonText = "Cancel",
-                DefaultButton = ContentDialogButton.Close,
-                XamlRoot = Content.XamlRoot,
-                RequestedTheme = RootGrid.RequestedTheme
-            };
-            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
-            {
-                await Launcher.LaunchUriAsync(uri);
-            }
-        }
-        finally
+            Title = "Open external link?",
+            Content = $"Allow this site to open \"{uri.Scheme}:\" link?\n{externalUri}",
+            PrimaryButtonText = "Open",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Close
+        };
+        if (await ShowModalDialogAsync(dialog) == ContentDialogResult.Primary)
         {
-            _dialogGate.Release();
+            await Launcher.LaunchUriAsync(uri);
         }
     }
 
@@ -1230,24 +1665,41 @@ public sealed partial class MainWindow : Window
             (int)Math.Ceiling(bounds.Height * scale)));
     }
 
+    private void DismissSuggestionsAndRestoreAddress()
+    {
+        ViewModel.IsSuggestionsOpen = false;
+        _isAddressBoxFocused = false;
+        UpdateAddressBarVisualState();
+        if (ViewModel.FocusedTargetTab is { } tab)
+        {
+            _tabHosts.TryGetValue(tab.Id, out var host);
+            ViewModel.SyncFromActiveTab(tab, host, isAddressBarFocused: false);
+        }
+        RestoreFocusToActiveTabContent();
+    }
+
     private async void AddressBox_KeyDown(object sender, KeyRoutedEventArgs e)
     {
         if (e.Key == VirtualKey.Down && ViewModel.IsSuggestionsOpen && ViewModel.Suggestions.Count > 0)
         {
             e.Handled = true;
             SuggestionsList.SelectedIndex = Math.Min(ViewModel.Suggestions.Count - 1, SuggestionsList.SelectedIndex + 1);
+            SuggestionsList.ScrollIntoView(SuggestionsList.SelectedItem);
             return;
         }
         if (e.Key == VirtualKey.Up && ViewModel.IsSuggestionsOpen && ViewModel.Suggestions.Count > 0)
         {
             e.Handled = true;
             SuggestionsList.SelectedIndex = Math.Max(0, SuggestionsList.SelectedIndex - 1);
+            SuggestionsList.ScrollIntoView(SuggestionsList.SelectedItem);
             return;
         }
 
         if (e.Key == VirtualKey.Enter)
         {
             e.Handled = true;
+            _isAddressBoxFocused = false;
+            UpdateAddressBarVisualState();
             if (ViewModel.IsSuggestionsOpen && SuggestionsList.SelectedItem is OmniboxSuggestion selected)
             {
                 await ViewModel.ActivateSuggestionAsync(selected);
@@ -1257,23 +1709,12 @@ public sealed partial class MainWindow : Window
                 await ViewModel.SubmitAddressAsync();
             }
 
-            if (ViewModel.FocusedTargetTab is { } tab &&
-                _tabHosts.TryGetValue(tab.Id, out var host) &&
-                host.Control is not null)
-            {
-                host.Control.Focus(FocusState.Programmatic);
-            }
+            RestoreFocusToActiveTabContent();
         }
         else if (e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
-            ViewModel.IsSuggestionsOpen = false;
-            _isAddressBoxFocused = false;
-            if (ViewModel.FocusedTargetTab is { } tab)
-            {
-                _tabHosts.TryGetValue(tab.Id, out var host);
-                ViewModel.SyncFromActiveTab(tab, host, isAddressBarFocused: false);
-            }
+            DismissSuggestionsAndRestoreAddress();
         }
     }
 
@@ -1286,29 +1727,90 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void AddressBarBorder_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _isAddressBoxPointerOver = true;
+        UpdateAddressBarVisualState();
+    }
+
+    private void AddressBarBorder_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _isAddressBoxPointerOver = false;
+        UpdateAddressBarVisualState();
+    }
+
     private void AddressBox_GotFocus(object sender, RoutedEventArgs e)
     {
         _isAddressBoxFocused = true;
-        AddressBox.SelectAll();
-        AddressBarBorder.Background = (Brush)Application.Current.Resources["AddressBarFocusBrush"];
+        if (!AddressBox.Text.StartsWith("? ", StringComparison.Ordinal))
+        {
+            AddressBox.SelectAll();
+        }
+        UpdateAddressBarVisualState();
     }
 
-    private async void AddressBox_LostFocus(object sender, RoutedEventArgs e)
+    private void AddressBox_LostFocus(object sender, RoutedEventArgs e)
     {
         _isAddressBoxFocused = false;
-        AddressBarBorder.Background = (Brush)Application.Current.Resources["AddressBarBackgroundBrush"];
-        await Task.Delay(120);
-        if (!_isAddressBoxFocused)
+        UpdateAddressBarVisualState();
+
+        DispatcherQueue.TryEnqueue(() =>
         {
+            if (_isClosed || _isAddressBoxFocused || Content?.XamlRoot is null) return;
+            var focused = FocusManager.GetFocusedElement(Content.XamlRoot) as DependencyObject;
+            if (IsDescendantOf(focused, SuggestionsOverlay))
+            {
+                return;
+            }
             ViewModel.IsSuggestionsOpen = false;
+        });
+    }
+
+    private void UpdateAddressBarVisualState()
+    {
+        if (AddressBarBorder is null) return;
+        string bgKey = _isAddressBoxFocused
+            ? "AddressBarFocusBrush"
+            : _isAddressBoxPointerOver ? "AddressBarHoverBrush" : "AddressBarBackgroundBrush";
+        string borderKey = _isAddressBoxFocused ? "FocusBorderBrush" : "HairlineBorderBrush";
+
+        if (TryGetThemeResource(bgKey, out var bgObj) && bgObj is Brush bg)
+        {
+            AddressBarBorder.Background = bg;
         }
+        if (TryGetThemeResource(borderKey, out var borderObj) && borderObj is Brush brd)
+        {
+            AddressBarBorder.BorderBrush = brd;
+        }
+    }
+
+    private bool TryGetThemeResource(string key, out object? value)
+    {
+        if (RootGrid.Resources.TryGetValue(key, out value)) return true;
+        if (Application.Current.Resources.TryGetValue(key, out value)) return true;
+        value = null;
+        return false;
+    }
+
+    private static bool IsDescendantOf(DependencyObject? candidate, DependencyObject ancestor)
+    {
+        var current = candidate;
+        while (current is not null)
+        {
+            if (ReferenceEquals(current, ancestor)) return true;
+            current = VisualTreeHelper.GetParent(current);
+        }
+        return false;
     }
 
     private async void SuggestionsList_ItemClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is OmniboxSuggestion suggestion)
         {
+            _isAddressBoxFocused = false;
+            UpdateAddressBarVisualState();
             await ViewModel.ActivateSuggestionAsync(suggestion);
+            RestoreFocusToActiveTabContent();
         }
     }
 
@@ -1325,16 +1827,27 @@ public sealed partial class MainWindow : Window
 
     private void FindTextBox_KeyDown(object sender, KeyRoutedEventArgs e)
     {
-        if (e.Key == VirtualKey.Enter)
+        if (e.Key == VirtualKey.Enter || e.Key == VirtualKey.F3)
         {
             e.Handled = true;
-            ViewModel.FindNextCommand.Execute(null);
+            bool shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+            if (shift)
+                ViewModel.FindPreviousCommand.Execute(null);
+            else
+                ViewModel.FindNextCommand.Execute(null);
         }
         else if (e.Key == VirtualKey.Escape)
         {
             e.Handled = true;
             ViewModel.CloseFindBarCommand.Execute(null);
         }
+    }
+
+    private void BrowserMenuFlyout_Opening(object sender, object e)
+    {
+        ViewModel.IsSuggestionsOpen = false;
+        ViewModel.RefreshShortcutHints();
     }
 
     private void MenuStartPage_Click(object sender, RoutedEventArgs e)
@@ -1362,6 +1875,7 @@ public sealed partial class MainWindow : Window
 
     private void SiteShieldFlyout_Opening(object sender, object e)
     {
+        ViewModel.IsSuggestionsOpen = false;
         var tab = ViewModel.FocusedTargetTab;
         WebView2TabHost? host = null;
         if (tab is not null)
@@ -1407,6 +1921,7 @@ public sealed partial class MainWindow : Window
         {
             e.Handled = true;
             CommandPaletteList.SelectedIndex = Math.Min(ViewModel.PaletteItems.Count - 1, CommandPaletteList.SelectedIndex + 1);
+            CommandPaletteList.ScrollIntoView(CommandPaletteList.SelectedItem);
             return;
         }
 
@@ -1414,6 +1929,7 @@ public sealed partial class MainWindow : Window
         {
             e.Handled = true;
             CommandPaletteList.SelectedIndex = Math.Max(0, CommandPaletteList.SelectedIndex - 1);
+            CommandPaletteList.ScrollIntoView(CommandPaletteList.SelectedItem);
             return;
         }
 

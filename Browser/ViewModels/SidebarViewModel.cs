@@ -296,40 +296,26 @@ public sealed partial class SidebarViewModel : ObservableObject
         Dictionary<Guid, TabGroupModel> groups,
         Guid? activeId)
     {
-        bool sameOrder = PinnedTabs.Count == source.Count;
-        if (sameOrder)
+        var desired = new List<TabItemViewModel>(source.Count);
+        foreach (var model in source)
         {
-            for (int i = 0; i < source.Count; i++)
+            desired.Add(CreateTabVm(model, groups, activeId));
+        }
+
+        SyncObservableDiff(
+            PinnedTabs,
+            desired,
+            static (a, b) => a.Id == b.Id,
+            (existing, fresh) =>
             {
-                if (PinnedTabs[i].Id != source[i].Id)
+                existing.IsExpanded = IsExpanded;
+                groups.TryGetValue(fresh.Model.GroupId ?? Guid.Empty, out var grp);
+                existing.SyncFromModel(grp, fresh.Model.Id == activeId);
+                if (_tabFavicons.TryGetValue(existing.Id, out var img))
                 {
-                    sameOrder = false;
-                    break;
+                    existing.SetFavicon(img);
                 }
-            }
-        }
-
-        if (!sameOrder)
-        {
-            PinnedTabs.Clear();
-            foreach (var model in source)
-            {
-                PinnedTabs.Add(CreateTabVm(model, groups, activeId));
-            }
-            return;
-        }
-
-        for (int i = 0; i < source.Count; i++)
-        {
-            var model = source[i];
-            groups.TryGetValue(model.GroupId ?? Guid.Empty, out var grp);
-            PinnedTabs[i].IsExpanded = IsExpanded;
-            PinnedTabs[i].SyncFromModel(grp, model.Id == activeId);
-            if (_tabFavicons.TryGetValue(model.Id, out var img))
-            {
-                PinnedTabs[i].SetFavicon(img);
-            }
-        }
+            });
     }
 
     private void SyncRegularRows(
@@ -362,57 +348,81 @@ public sealed partial class SidebarViewModel : ObservableObject
             }
         }
 
-        bool sameStructure = RegularRows.Count == desired.Count;
-        if (sameStructure)
-        {
-            for (int i = 0; i < desired.Count; i++)
+        SyncObservableDiff(
+            RegularRows,
+            desired,
+            static (a, b) => (a, b) switch
             {
-                if (RegularRows[i] is TabItemViewModel curTab && desired[i] is TabItemViewModel newTab)
+                (TabItemViewModel ta, TabItemViewModel tb) => ta.Id == tb.Id,
+                (SidebarGroupHeaderViewModel ga, SidebarGroupHeaderViewModel gb) => ga.Id == gb.Id,
+                _ => false
+            },
+            (existing, fresh) =>
+            {
+                if (existing is TabItemViewModel curTab && fresh is TabItemViewModel newTab)
                 {
-                    if (curTab.Id != newTab.Id) { sameStructure = false; break; }
-                }
-                else if (RegularRows[i] is SidebarGroupHeaderViewModel curGrp && desired[i] is SidebarGroupHeaderViewModel newGrp)
-                {
-                    if (curGrp.Id != newGrp.Id || curGrp.IsCollapsed != newGrp.IsCollapsed || curGrp.TabCount != newGrp.TabCount)
+                    curTab.IsExpanded = IsExpanded;
+                    groups.TryGetValue(newTab.Model.GroupId ?? Guid.Empty, out var grp);
+                    curTab.SyncFromModel(grp, newTab.Model.Id == activeId);
+                    if (_tabFavicons.TryGetValue(curTab.Id, out var img))
                     {
-                        sameStructure = false;
-                        break;
+                        curTab.SetFavicon(img);
                     }
                 }
-                else
+                else if (existing is SidebarGroupHeaderViewModel curGrp && fresh is SidebarGroupHeaderViewModel newGrp)
                 {
-                    sameStructure = false;
+                    curGrp.Sync(newGrp.Model, newGrp.TabCount, IsExpanded);
+                }
+            });
+    }
+
+    private static void SyncObservableDiff<T>(
+        ObservableCollection<T> collection,
+        IReadOnlyList<T> desired,
+        Func<T, T, bool> sameIdentity,
+        Action<T, T> updateExisting)
+    {
+        // Remove obsolete items in reverse so indices stay valid
+        for (int i = collection.Count - 1; i >= 0; i--)
+        {
+            var cur = collection[i];
+            if (!desired.Any(d => sameIdentity(cur, d)))
+            {
+                collection.RemoveAt(i);
+            }
+        }
+
+        // Align positions via Move / Insert without clearing surviving containers (prevents scroll jump & flicker)
+        for (int i = 0; i < desired.Count; i++)
+        {
+            var target = desired[i];
+            int existingIdx = -1;
+            for (int j = i; j < collection.Count; j++)
+            {
+                if (sameIdentity(collection[j], target))
+                {
+                    existingIdx = j;
                     break;
                 }
             }
-        }
 
-        if (!sameStructure)
-        {
-            RegularRows.Clear();
-            foreach (var row in desired)
+            if (existingIdx == -1)
             {
-                RegularRows.Add(row);
+                collection.Insert(i, target);
             }
-            return;
-        }
-
-        for (int i = 0; i < desired.Count; i++)
-        {
-            if (RegularRows[i] is TabItemViewModel curTab && desired[i] is TabItemViewModel newTab)
+            else
             {
-                curTab.IsExpanded = IsExpanded;
-                groups.TryGetValue(newTab.Model.GroupId ?? Guid.Empty, out var grp);
-                curTab.SyncFromModel(grp, newTab.Model.Id == activeId);
-                if (_tabFavicons.TryGetValue(curTab.Id, out var img))
+                if (existingIdx != i)
                 {
-                    curTab.SetFavicon(img);
+                    collection.Move(existingIdx, i);
                 }
+                updateExisting(collection[i], target);
             }
-            else if (RegularRows[i] is SidebarGroupHeaderViewModel curGrp && desired[i] is SidebarGroupHeaderViewModel newGrp)
-            {
-                curGrp.Sync(newGrp.Model, newGrp.TabCount, IsExpanded);
-            }
+        }
+
+        while (collection.Count > desired.Count)
+        {
+            collection.RemoveAt(collection.Count - 1);
         }
     }
 

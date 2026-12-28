@@ -9,7 +9,7 @@
     PrimaryButtonText="Done"
     DefaultButton="Primary">
 
-    <ScrollViewer MaxHeight="520" MinWidth="480">
+    <ScrollViewer MaxHeight="520" HorizontalAlignment="Stretch">
         <StackPanel Spacing="14" Padding="0,4,4,0">
             <!-- Ad & Tracker Blocking -->
             <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">

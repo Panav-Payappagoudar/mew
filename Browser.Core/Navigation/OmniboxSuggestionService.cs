@@ -46,28 +46,34 @@ public sealed class OmniboxSuggestionService
         var results = new List<OmniboxSuggestion>();
         var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var query = input?.Trim() ?? string.Empty;
+        var matchQuery = query.StartsWith("?", StringComparison.Ordinal)
+            ? query[1..].TrimStart()
+            : query;
 
         if (!string.IsNullOrWhiteSpace(query))
         {
             var parsed = AddressInputParser.Parse(query, searchEngine, preferHttps);
-            var label = parsed.Kind == ParsedInputKind.DirectUrl
-                ? $"Navigate to {parsed.TargetUri}"
-                : $"Search {searchEngine.Name} for \"{query}\"";
+            if (parsed.Kind != ParsedInputKind.Empty)
+            {
+                var label = parsed.Kind == ParsedInputKind.DirectUrl
+                    ? $"Navigate to {parsed.TargetUri}"
+                    : $"Search {searchEngine.Name} for \"{matchQuery}\"";
 
-            results.Add(new OmniboxSuggestion(
-                SuggestionKind.SearchOrUrl,
-                query,
-                parsed.TargetUri,
-                label));
+                results.Add(new OmniboxSuggestion(
+                    SuggestionKind.SearchOrUrl,
+                    matchQuery,
+                    parsed.TargetUri,
+                    label));
+            }
         }
 
         // Open tabs match
         foreach (var tab in _tabManager.Tabs)
         {
             if (tab.IsBlankStartPage) continue;
-            if (string.IsNullOrEmpty(query) ||
-                tab.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                tab.Url.Contains(query, StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(matchQuery) ||
+                tab.Title.Contains(matchQuery, StringComparison.OrdinalIgnoreCase) ||
+                tab.Url.Contains(matchQuery, StringComparison.OrdinalIgnoreCase))
             {
                 if (seenUrls.Add(tab.Url))
                 {
@@ -85,7 +91,7 @@ public sealed class OmniboxSuggestionService
         // Bookmarks match
         if (results.Count < maxResults)
         {
-            foreach (var b in _bookmarks.GetAll(query))
+            foreach (var b in _bookmarks.GetAll(matchQuery))
             {
                 if (seenUrls.Add(b.Url))
                 {
@@ -102,7 +108,7 @@ public sealed class OmniboxSuggestionService
         // History match
         if (results.Count < maxResults)
         {
-            foreach (var h in _history.Search(query, 15))
+            foreach (var h in _history.Search(matchQuery, 15))
             {
                 if (seenUrls.Add(h.Url))
                 {

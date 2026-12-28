@@ -123,6 +123,15 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public partial string CommandPaletteQuery { get; set; } = string.Empty;
 
     [ObservableProperty]
+    public partial bool HasEmptyCommandPaletteResults { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CommandPaletteMenuText))]
+    public partial string CommandPaletteShortcutDisplay { get; set; } = ShortcutRegistry.DefaultCommandPaletteShortcut;
+
+    public string CommandPaletteMenuText => $"Command Palette ({CommandPaletteShortcutDisplay})";
+
+    [ObservableProperty]
     public partial bool HasActiveSiteHost { get; set; }
 
     [ObservableProperty]
@@ -192,7 +201,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public event Action<Guid>? BackRequested;
     public event Action<Guid>? ForwardRequested;
     public event Action<Guid>? ReloadRequested;
+    public event Action<Guid>? HardReloadRequested;
     public event Action<Guid>? StopRequested;
+    public event Action<Guid>? PrintRequested;
+    public event Action<Guid>? SavePageRequested;
+    public event Action? OpenFileRequested;
     public event Func<Guid, double, Task>? ZoomChangeRequested;
     public event Action<bool>? FullScreenToggleRequested;
     public event Func<Task>? ToggleReaderModeRequested;
@@ -203,8 +216,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public event Action? FindClosed;
     public event Action? OpenPrivacyDialogRequested;
     public event Action? OpenSettingsDialogRequested;
+    public event Action? NewWindowRequested;
     public event Action? NewPrivateWindowRequested;
     public event Action? FocusAddressBarRequested;
+    public event Action? FocusSearchBarRequested;
     public event Action? OpenCommandPaletteRequested;
 
     public MainWindowViewModel(
@@ -231,6 +246,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SplitView = sessionContext.SplitView;
         ReaderFontSize = settings.ReaderFontSize;
         IsReaderDarkTheme = settings.ReaderDarkBackground;
+        CommandPaletteShortcutDisplay = ShortcutRegistry.NormalizeCommandPaletteShortcut(settings.CommandPaletteShortcut);
 
         SplitView.Changed += () =>
         {
@@ -360,7 +376,40 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void OpenNewTab() => TabManager.CreateTab(isPrivate: IsPrivateWindow);
 
     [RelayCommand]
+    private void OpenNewWindow() => NewWindowRequested?.Invoke();
+
+    [RelayCommand]
     private void OpenNewPrivateWindow() => NewPrivateWindowRequested?.Invoke();
+
+    [RelayCommand]
+    private void HardReload()
+    {
+        if (FocusedTargetTab is not { } tab) return;
+        HasError = false;
+        tab.LastErrorText = null;
+        HardReloadRequested?.Invoke(tab.Id);
+    }
+
+    [RelayCommand]
+    private void PrintPage()
+    {
+        if (FocusedTargetTab is { IsBlankStartPage: false } tab)
+        {
+            PrintRequested?.Invoke(tab.Id);
+        }
+    }
+
+    [RelayCommand]
+    private void SavePage()
+    {
+        if (FocusedTargetTab is { IsBlankStartPage: false } tab)
+        {
+            SavePageRequested?.Invoke(tab.Id);
+        }
+    }
+
+    [RelayCommand]
+    private void OpenFile() => OpenFileRequested?.Invoke();
 
     [RelayCommand]
     private void OpenPrivacyDialog() => OpenPrivacyDialogRequested?.Invoke();
@@ -522,21 +571,29 @@ public sealed partial class MainWindowViewModel : ObservableObject
         var candidates = new List<CommandPaletteEntry>
         {
             new("New Tab", "Open a blank tab", "Ctrl+T", () => OpenNewTab()),
+            new("New Window", "Open an independent browser window", "Ctrl+N", () => OpenNewWindow()),
             new("New Private Window", "Isolated ephemeral browsing window", "Ctrl+Shift+N", () => OpenNewPrivateWindow()),
             new("Duplicate Tab", "Open copy of active tab", "Ctrl+Shift+D", () => DuplicateActiveTab()),
             new("Reopen Closed Tab", "Restore recently closed tab", "Ctrl+Shift+T", () => ReopenClosedTab()),
             new("Close Current Tab", "Close focused tab", "Ctrl+W", () => CloseActiveTab()),
+            new("Focus Address Bar", "Edit URL or navigate directly", "Ctrl+L", () => FocusAddressBarRequested?.Invoke()),
+            new("Search in Address Bar", "Jump to omnibox search mode", "Ctrl+K", () => FocusSearchBarRequested?.Invoke()),
+            new("Reload Page", "Reload active page", "Ctrl+R", () => ReloadOrStop()),
+            new("Hard Reload Page", "Reload bypassing browser cache", "Ctrl+Shift+R", () => HardReload()),
             new("Toggle Vertical Sidebar", "Expand or collapse sidebar", "Ctrl+B", () => Sidebar.ToggleExpandedCommand.Execute(null)),
             new("Toggle Split View", "Browse two pages side-by-side", "Ctrl+\\", () => ToggleSplitWithNewTab()),
             new("Reader Mode", "Clean article view on current page", "Ctrl+Alt+R", () => _ = ToggleReaderModeRequested?.Invoke()),
             new("Find in Page", "Search text inside current page", "Ctrl+F", () => OpenFindBar()),
-            new("Focus Address Bar", "Edit URL or search web", "Ctrl+L", () => FocusAddressBarRequested?.Invoke()),
+            new("Print Page...", "Print or export current page to PDF", "Ctrl+P", () => PrintPage()),
+            new("Save Page As...", "Save current page to disk", "Ctrl+S", () => SavePage()),
+            new("Open Local File...", "Open HTML, PDF, or media file", "Ctrl+O", () => OpenFile()),
             new("Bookmarks", "Browse saved bookmarks", "Ctrl+Shift+O", () => Sidebar.OpenBookmarksCommand.Execute(null)),
             new("History", "View browsing history", "Ctrl+H", () => Sidebar.OpenHistoryCommand.Execute(null)),
             new("Downloads", "View downloaded files", "Ctrl+J", () => Sidebar.OpenDownloadsCommand.Execute(null)),
+            new("Clear Browsing Data...", "Clear history, cookies & cached data", "Ctrl+Shift+Delete", () => OpenPrivacyDialog()),
             new("Performance & Memory", "Inspect live WebView2 memory usage", "", () => Sidebar.OpenPerformanceDialogCommand.Execute(null)),
             new("Privacy & Ad Blocking", "Manage rules, allowlist & site data", "", () => OpenPrivacyDialog()),
-            new("Settings & Updates", "Configure browser preferences & check updates", "Ctrl+,", () => OpenSettingsDialog()),
+            new("Settings & Shortcuts", "Configure browser preferences & check updates", "Ctrl+,", () => OpenSettingsDialog()),
         };
 
         if (HasActiveSiteHost)
@@ -591,6 +648,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             PaletteItems.Add(item);
         }
+        HasEmptyCommandPaletteResults = PaletteItems.Count == 0;
+    }
+
+    public void RefreshShortcutHints()
+    {
+        CommandPaletteShortcutDisplay = ShortcutRegistry.NormalizeCommandPaletteShortcut(_settings.CommandPaletteShortcut);
     }
 
     [RelayCommand]

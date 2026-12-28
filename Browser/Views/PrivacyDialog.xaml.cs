@@ -35,7 +35,8 @@ public sealed partial class PrivacyDialog : ContentDialog
         PrivacyService privacyService,
         CoreWebView2? activeCore,
         string? currentUrl,
-        int blockedOnTab)
+        int blockedOnTab,
+        bool focusClearDataSection = false)
     {
         _settings = settings;
         _settingsStore = settingsStore;
@@ -56,6 +57,11 @@ public sealed partial class PrivacyDialog : ContentDialog
         InitializeComponent();
         LoadState();
         _initializing = false;
+
+        if (focusClearDataSection)
+        {
+            Loaded += (_, _) => ClearDataBtn.Focus(FocusState.Programmatic);
+        }
     }
 
     private async void LoadState()

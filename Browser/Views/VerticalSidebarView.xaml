@@ -13,7 +13,7 @@
             <Grid
                 Height="34"
                 Margin="6,1"
-                CornerRadius="6"
+                CornerRadius="{StaticResource ControlCornerRadius}"
                 Background="Transparent"
                 PointerPressed="TabRow_PointerPressed"
                 PointerEntered="TabRow_PointerEntered"
@@ -22,7 +22,7 @@
                 ToolTipService.ToolTip="{x:Bind TooltipText, Mode=OneWay}">
 
                 <Border
-                    CornerRadius="6"
+                    CornerRadius="{StaticResource ControlCornerRadius}"
                     Background="{ThemeResource SurfaceElevatedBrush}"
                     BorderBrush="{ThemeResource HairlineBorderBrush}"
                     BorderThickness="1"
@@ -193,7 +193,7 @@
 
             <!-- Top Sidebar Header: Spaces Switcher + New Tab + Collapse/Expand -->
             <Grid Grid.Row="0" Padding="8,8,8,6">
-                <Grid Visibility="{x:Bind ViewModel.IsExpanded, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                <Grid x:Name="ExpandedHeaderGrid" Visibility="{x:Bind ViewModel.IsExpanded, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
@@ -252,6 +252,7 @@
                 </Grid>
 
                 <StackPanel
+                    x:Name="CollapsedHeaderStack"
                     Spacing="4"
                     HorizontalAlignment="Center"
                     Visibility="{x:Bind ViewModel.IsExpanded, Mode=OneWay, Converter={StaticResource InverseBoolToVis}}">
@@ -290,7 +291,13 @@
                     SelectionMode="None"
                     IsItemClickEnabled="True"
                     ItemClick="TabList_ItemClick"
-                    ScrollViewer.VerticalScrollBarVisibility="Hidden" />
+                    ScrollViewer.VerticalScrollBarVisibility="Hidden">
+                    <ListView.ItemContainerTransitions>
+                        <TransitionCollection>
+                            <RepositionThemeTransition />
+                        </TransitionCollection>
+                    </ListView.ItemContainerTransitions>
+                </ListView>
                 <Border
                     Height="1"
                     Margin="10,5,10,5"

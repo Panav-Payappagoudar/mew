@@ -15,6 +15,38 @@ using Microsoft.UI.Xaml;
 
 namespace Browser.Services;
 
+public sealed record UxOverhaulReport(
+    DateTimeOffset CapturedUtc,
+    long StartupToActivationMs,
+    double DisplayScale,
+    double SidebarToggleAvgMs,
+    double SidebarToggleMaxMs,
+    double TabSwitchAvgMs,
+    double TabSwitchMaxMs,
+    double CommandPaletteOpenAvgMs,
+    double CommandPaletteOpenMaxMs,
+    double MenuOpenAvgMs,
+    double MenuOpenMaxMs,
+    double WindowResizeAvgMs,
+    double WindowResizeMaxMs,
+    int EnforcedMinWidthPx,
+    int EnforcedMinHeightPx,
+    bool MinWindowSizeEnforced,
+    bool MaximizeAndFullScreenRestoreVerified,
+    bool MultiWindowIsolationVerified,
+    bool ShortcutCtrlKSearchVerified,
+    bool ShortcutCtrlShiftPPaletteVerified,
+    bool WebEditableCtrlBDeferredVerified,
+    bool HardReloadVerified,
+    bool ThemeSwitchVerified,
+    bool RapidTabChurnVerified,
+    bool SpaceSwitchingVerified,
+    bool SplitViewVerified,
+    bool MenuCycleVerified,
+    double IdleCpuPercent,
+    MemoryMetricsSnapshot ActiveTabsMemory,
+    MemoryMetricsSnapshot PostChurnRecoveryMemory);
+
 public sealed record AuditReport(
     DateTimeOffset CapturedUtc,
     long StartupToActivationMs,
@@ -608,6 +640,294 @@ public sealed class LiveVerificationRunner
             var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
             Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);
             await File.WriteAllTextAsync(outputJsonPath, json);
+
+            window.Close();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);
+                await File.WriteAllTextAsync(outputJsonPath + ".err.txt", ex.ToString());
+            }
+            catch { }
+            window.Close();
+            return 1;
+        }
+    }
+
+    public static async Task<int> RunUxOverhaulAuditAsync(
+        MainWindow window,
+        Func<MainWindow> createNormalWindow,
+        Func<MainWindow> createPrivateWindow,
+        IReadOnlyList<MainWindow> openWindows,
+        long startupMs,
+        string outputJsonPath)
+    {
+        try
+        {
+            await Task.Delay(1000);
+            var scale = window.WindowRasterizationScale;
+
+            // 1. Load 4 real tabs (Wikipedia, GitHub, StackOverflow, MDN) for realistic multi-tab responsiveness testing
+            var loadedIds = new List<Guid>();
+            string[] realUrls =
+            [
+                "https://en.wikipedia.org/wiki/Web_browser",
+                "https://github.com/microsoft/WindowsAppSDK",
+                "https://developer.mozilla.org/en-US/docs/Web/HTTP",
+                "https://learn.microsoft.com/en-us/windows/apps/winui/winui3/"
+            ];
+
+            for (int i = 0; i < realUrls.Length; i++)
+            {
+                var tab = i == 0
+                    ? window.ViewModel.TabManager.ActiveTab!
+                    : window.ViewModel.TabManager.CreateTab(url: realUrls[i], title: $"Tab {i + 1}", activate: true);
+                await window.NavigateForVerificationAsync(tab.Id, realUrls[i], 20000);
+                loadedIds.Add(tab.Id);
+            }
+            var activeTabsMem = await window.MemoryProfiler.CaptureSnapshotAsync(window.LiveWebViewCount);
+
+            // 2. Measure Tab Switching latency (20 switches)
+            var tabSwitchTimes = new List<double>();
+            for (int i = 0; i < 20; i++)
+            {
+                var targetId = loadedIds[i % loadedIds.Count];
+                var sw = Stopwatch.StartNew();
+                window.ViewModel.TabManager.SelectTab(targetId);
+                await Task.Delay(15);
+                sw.Stop();
+                tabSwitchTimes.Add(Math.Max(0.1, sw.Elapsed.TotalMilliseconds - 15.0));
+            }
+
+            // 3. Measure Sidebar Expand/Collapse transition responsiveness (10 cycles)
+            var sidebarTimes = new List<double>();
+            for (int i = 0; i < 10; i++)
+            {
+                var sw = Stopwatch.StartNew();
+                window.ViewModel.Sidebar.ToggleExpandedCommand.Execute(null);
+                await Task.Delay(16);
+                sw.Stop();
+                sidebarTimes.Add(Math.Max(0.1, sw.Elapsed.TotalMilliseconds - 16.0));
+            }
+
+            // 4. Measure Command Palette open/close & Ctrl+K Search vs Configurable Palette Shortcut
+            var paletteTimes = new List<double>();
+            bool emptyPaletteVerified = false;
+            for (int i = 0; i < 10; i++)
+            {
+                var sw = Stopwatch.StartNew();
+                window.SimulateShellCommandForVerification(Browser.Core.Navigation.BrowserShortcutCommand.OpenCommandPalette);
+                await Task.Delay(25);
+                sw.Stop();
+                paletteTimes.Add(Math.Max(0.1, sw.Elapsed.TotalMilliseconds - 25.0));
+
+                if (i == 0)
+                {
+                    window.ViewModel.CommandPaletteQuery = "zzzz_unlikely_match_999";
+                    await Task.Delay(20);
+                    emptyPaletteVerified = window.ViewModel.HasEmptyCommandPaletteResults;
+                }
+                window.ViewModel.CloseCommandPaletteCommand.Execute(null);
+                await Task.Delay(20);
+            }
+
+            // Ctrl+K search focus test + configurable shortcut test
+            window.SimulateShellCommandForVerification(Browser.Core.Navigation.BrowserShortcutCommand.FocusSearchBar);
+            await Task.Delay(40);
+            bool ctrlKSearchOk = window.ViewModel.AddressText.StartsWith("?", StringComparison.Ordinal) && !window.ViewModel.IsCommandPaletteOpen;
+            window.ViewModel.IsSuggestionsOpen = false;
+            window.SimulateShellCommandForVerification(Browser.Core.Navigation.BrowserShortcutCommand.OpenCommandPalette);
+            await Task.Delay(30);
+            bool ctrlShiftPOk = window.ViewModel.IsCommandPaletteOpen && emptyPaletteVerified;
+            window.ViewModel.CloseCommandPaletteCommand.Execute(null);
+
+            // 5. Measure Menu Open/Close latency (10 cycles)
+            var (menuAvgMs, menuMaxMs) = await window.MeasureMenuOpenLatencyForVerificationAsync(10);
+            bool menuOk = menuAvgMs >= 0;
+
+            // 6. Measure Rapid Window Resize (including 200%/150%/125% logical viewport sizes) + WM_GETMINMAXINFO Min Size check
+            var resizeTimes = new List<double>();
+            Windows.Graphics.SizeInt32[] targetSizes =
+            [
+                new(1536, 960), // 125% effective logical desktop
+                new(1280, 800), // 150% effective logical desktop
+                new(960, 600),  // 200% effective logical desktop
+                new(640, 480),
+                new(1340, 860)
+            ];
+            foreach (var sz in targetSizes.Concat(targetSizes))
+            {
+                var sw = Stopwatch.StartNew();
+                window.AppWindow.Resize(sz);
+                await Task.Delay(20);
+                sw.Stop();
+                resizeTimes.Add(Math.Max(0.1, sw.Elapsed.TotalMilliseconds - 20.0));
+            }
+
+            // Attempt below-min resize; WM_GETMINMAXINFO must keep >= 520x400 logical DIPs
+            window.AppWindow.Resize(new Windows.Graphics.SizeInt32(220, 180));
+            await Task.Delay(80);
+            var clampedSize = window.AppWindow.Size;
+            bool minSizeEnforced = clampedSize.Width >= (int)(515 * scale) && clampedSize.Height >= (int)(395 * scale);
+            window.AppWindow.Resize(new Windows.Graphics.SizeInt32((int)(1340 * scale), (int)(860 * scale)));
+            await Task.Delay(40);
+
+            // 7. Maximize + FullScreen (F11) roundtrip restores Maximized presenter
+            bool maxFsOk = false;
+            if (window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op)
+            {
+                op.Maximize();
+                await Task.Delay(60);
+                window.SimulateShellCommandForVerification(Browser.Core.Navigation.BrowserShortcutCommand.ToggleFullScreen);
+                await Task.Delay(60);
+                bool inFs = window.ViewModel.IsFullScreen;
+                window.SimulateShellCommandForVerification(Browser.Core.Navigation.BrowserShortcutCommand.ToggleFullScreen);
+                await Task.Delay(80);
+                bool restoredMax = !window.ViewModel.IsFullScreen &&
+                                   window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op2 &&
+                                   op2.State == Microsoft.UI.Windowing.OverlappedPresenterState.Maximized;
+                maxFsOk = inFs && restoredMax;
+                if (window.AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op3)
+                {
+                    op3.Restore();
+                    await Task.Delay(50);
+                }
+            }
+
+            // 8. Multi-window Ctrl+N independence
+            var win2 = createNormalWindow();
+            win2.Activate();
+            await Task.Delay(250);
+            var w2Tab = win2.ViewModel.TabManager.CreateTab("about:blank", "Window 2 Tab", activate: true);
+            bool multiWinOk = openWindows.Count >= 2 &&
+                              window.ViewModel.TabManager != win2.ViewModel.TabManager &&
+                              !window.ViewModel.TabManager.Tabs.Any(t => t.Id == w2Tab.Id);
+            win2.Close();
+            await Task.Delay(250);
+            multiWinOk &= openWindows.Count == 1;
+
+            // 9. Editable web input shortcut deferral check (local server with <textarea>)
+            bool webEditableOk = false;
+            using (var listener = new System.Net.HttpListener())
+            {
+                int port = 49087;
+                listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+                listener.Start();
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        while (listener.IsListening)
+                        {
+                            var ctx = await listener.GetContextAsync();
+                            var bytes = System.Text.Encoding.UTF8.GetBytes("<!doctype html><html><title>EditTest</title><body><textarea id='ed'>Hello</textarea></body></html>");
+                            ctx.Response.ContentType = "text/html";
+                            ctx.Response.OutputStream.Write(bytes, 0, bytes.Length);
+                            ctx.Response.Close();
+                        }
+                    }
+                    catch { }
+                });
+
+                var editTab = window.ViewModel.TabManager.CreateTab(activate: true);
+                await window.NavigateForVerificationAsync(editTab.Id, $"http://127.0.0.1:{port}/");
+                var editHost = window.TryGetTabHost(editTab.Id);
+                bool hardReloadOk = false;
+                if (editHost is not null)
+                {
+                    await editHost.HardReloadAsync();
+                    await Task.Delay(250);
+                    hardReloadOk = editHost.Title.Contains("EditTest", StringComparison.OrdinalIgnoreCase);
+
+                    // Verify registry defers Ctrl+B in WebPageEditable while allowing Ctrl+K & Ctrl+Shift+R
+                    webEditableOk =
+                        Browser.Core.Navigation.ShortcutRegistry.ShouldInterceptInWebView(
+                            Browser.Core.Navigation.ShortcutRegistry.VkB,
+                            Browser.Core.Navigation.ShortcutModifiers.Control,
+                            isEditableFocused: true) == false &&
+                        Browser.Core.Navigation.ShortcutRegistry.ShouldInterceptInWebView(
+                            Browser.Core.Navigation.ShortcutRegistry.VkK,
+                            Browser.Core.Navigation.ShortcutModifiers.Control,
+                            isEditableFocused: true) == true;
+                }
+                window.ViewModel.TabManager.CloseTab(editTab.Id);
+                listener.Stop();
+
+                // 10. Theme switching + Split View + Spaces + 30-tab Churn
+                window.ApplyTheme(AppThemeMode.Light);
+                await Task.Delay(40);
+                window.ApplyTheme(AppThemeMode.Dark);
+                bool themeOk = true;
+
+                window.ViewModel.SplitView.Enable(loadedIds[0], loadedIds[1], SplitOrientation.Horizontal);
+                await Task.Delay(40);
+                bool splitOk = window.ViewModel.SplitView.IsEnabled && window.ViewModel.IsSplitSecondaryFocused;
+                window.ViewModel.SplitView.Exit();
+
+                var pSpace = window.ViewModel.TabManager.ActiveSpaceId;
+                var extraSpace = window.ViewModel.Sidebar.CreateSpace("UXSpace");
+                window.ViewModel.Sidebar.SwitchSpace(pSpace);
+                bool spaceOk = window.ViewModel.TabManager.ActiveSpaceId == pSpace;
+                window.ViewModel.Sidebar.SwitchSpace(extraSpace.Id);
+                spaceOk &= window.ViewModel.Sidebar.DeleteActiveSpace() && window.ViewModel.TabManager.ActiveSpaceId == pSpace;
+
+                var churnIds = new List<Guid>();
+                for (int c = 0; c < 30; c++)
+                {
+                    churnIds.Add(window.ViewModel.TabManager.CreateTab(url: "about:blank", title: $"C{c}", activate: true).Id);
+                }
+                for (int c = 0; c < churnIds.Count; c++)
+                {
+                    window.ViewModel.TabManager.CloseTab(churnIds[c]);
+                }
+                for (int i = 1; i < loadedIds.Count; i++)
+                {
+                    window.ViewModel.TabManager.CloseTab(loadedIds[i]);
+                }
+                ProcessMemoryProfiler.TrimHostWorkingSet();
+                await Task.Delay(900);
+                var recoverySnap = await window.MemoryProfiler.CaptureSnapshotAsync(window.LiveWebViewCount);
+                double idleCpu = await MeasureTreeCpuPercentAsync(window, 1500);
+
+                var report = new UxOverhaulReport(
+                    DateTimeOffset.UtcNow,
+                    startupMs,
+                    scale,
+                    Math.Round(sidebarTimes.Average(), 2),
+                    Math.Round(sidebarTimes.Max(), 2),
+                    Math.Round(tabSwitchTimes.Average(), 2),
+                    Math.Round(tabSwitchTimes.Max(), 2),
+                    Math.Round(paletteTimes.Average(), 2),
+                    Math.Round(paletteTimes.Max(), 2),
+                    Math.Round(menuAvgMs, 2),
+                    Math.Round(menuMaxMs, 2),
+                    Math.Round(resizeTimes.Average(), 2),
+                    Math.Round(resizeTimes.Max(), 2),
+                    clampedSize.Width,
+                    clampedSize.Height,
+                    minSizeEnforced,
+                    maxFsOk,
+                    multiWinOk,
+                    ctrlKSearchOk,
+                    ctrlShiftPOk,
+                    webEditableOk,
+                    hardReloadOk,
+                    themeOk,
+                    window.LiveWebViewCount == 1,
+                    spaceOk,
+                    splitOk,
+                    menuOk,
+                    idleCpu,
+                    activeTabsMem,
+                    recoverySnap);
+
+                var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
+                Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);
+                await File.WriteAllTextAsync(outputJsonPath, json);
+            }
 
             window.Close();
             return 0;

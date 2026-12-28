@@ -71,4 +71,12 @@ public class AddressInputParserTests
         var valid = SearchEngineRegistry.GetById("custom", "https://example.org/search?q={query}");
         Assert.Equal("custom", valid.Id);
     }
+
+    [Fact]
+    public void Parse_QuestionMarkPrefix_ForcesSearchEvenForDomainLikeText()
+    {
+        var result = AddressInputParser.Parse("? node.js", Google);
+        Assert.Equal(ParsedInputKind.SearchQuery, result.Kind);
+        Assert.Equal("https://www.google.com/search?q=node.js", result.TargetUri);
+    }
 }

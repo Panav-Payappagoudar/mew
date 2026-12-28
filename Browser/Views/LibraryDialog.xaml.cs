@@ -99,6 +99,20 @@ public sealed partial class LibraryDialog : ContentDialog
         }
 
         ItemsList.ItemsSource = rows;
+        if (rows.Count == 0)
+        {
+            EmptyStateText.Text = _activeSection switch
+            {
+                "bookmarks" => string.IsNullOrWhiteSpace(q) ? "No bookmarks saved yet." : "No bookmarks match your filter.",
+                "history" => string.IsNullOrWhiteSpace(q) ? "No browsing history recorded yet." : "No history entries match your filter.",
+                _ => "No downloads yet."
+            };
+            EmptyStateText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            EmptyStateText.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void SectionBtn_Click(object sender, RoutedEventArgs e)

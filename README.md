@@ -6,8 +6,8 @@ Inspired by the restrained minimalism and resource discipline of Search Browser 
 
 ## Features
 
-- **Native WinUI 3 Shell**: Custom borderless title bar (`ExtendsContentIntoTitleBar` + DPI-scaled `InputNonClientPointerSource` passthrough regions), Deep Charcoal Dark theme (default) and Light / System theme support (`Ctrl+,`), and native Windows shell shortcuts even when web pages hold keyboard focus.
-- **Command Palette (`Ctrl+K`)**: Instant keyboard launcher to jump across open tabs and Spaces, search bookmarks and history, or run browser actions.
+- **Native WinUI 3 Shell**: Custom borderless Windows 11 title bar (`TitleBarHeightOption.Tall`, `ExtendsContentIntoTitleBar`, DPI-scaled passthrough regions), multi-monitor window placement persistence & off-screen recovery, DPI-scaled minimum dimensions, Deep Charcoal Dark theme (default) and Light / System theme support (`Ctrl+,`), and Chromium/Edge-standard keyboard shortcuts via `ShortcutRegistry`.
+- **Command Palette (`Ctrl+Shift+P`, configurable)**: Instant modal launcher to jump across open tabs and Spaces, search bookmarks and history, or run browser actions without conflicting with `Ctrl+K` address bar search.
 - **Collapsible Vertical Tabs & Tab Groups**: Compact favicon-only (`54px`) and expanded (`238px`) sidebar modes (`Ctrl+B`), collapsible Tab Group headers (click to collapse/expand, right-click to rename/ungroup/close), drag-and-drop reordering, pinning, duplication, disk-cached PNG favicons for unloaded tabs, inline download progress indicator, and `Ctrl+Shift+T` closed-tab restoration.
 - **Resource-Aware Lifecycle**:
   - Blank New Tab renders in native XAML with **Quick Pins** from bookmarks & top history (zero WebView2 processes on idle launch).
@@ -48,49 +48,50 @@ dotnet test Tests\Browser.Tests\Browser.Tests.csproj -c Release -p:Platform=x64
 # Publish framework-dependent Win64 binary
 dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained false -p:Platform=x64 -o artifacts\publish\win-x64
 
-# Build Lightweight Windows Installer (8.55 MB -> artifacts\installer\MewBrowserSetup-win-x64.exe; requires .NET 10 + Windows App Runtime 2.7.2)
+# Build Lightweight Windows Installer (8.59 MB -> artifacts\installer\MewBrowserSetup-win-x64.exe; requires .NET 10 + Windows App Runtime 2.7.2)
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\MewBrowser.iss
 
-# Build Zero-Prerequisite Standalone Installer (44.54 MB -> Recommended for most PCs; bundles .NET 10 + Windows App Runtime)
+# Build Zero-Prerequisite Standalone Installer (44.57 MB -> Recommended for most PCs; bundles .NET 10 + Windows App Runtime)
 dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o artifacts\publish\standalone-win-x64
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\MewBrowser-Standalone.iss
 
-# Build MSIX package (11.22 MB -> artifacts\installer\MewBrowser-win-x64.msix)
+# Build MSIX package (11.25 MB -> artifacts\installer\MewBrowser-win-x64.msix)
 .\installer\Build-Msix.ps1
 ```
 
 ## GitHub Releases
 
-Pushing a version tag (e.g., `git tag v1.1.2 && git push origin v1.1.2`) or triggering the `Release Mew Browser` GitHub Actions workflow builds and attaches `MewBrowserSetup-Standalone-win-x64.exe` (recommended), `MewBrowserSetup-win-x64.exe`, and `MewBrowser-win-x64.msix` directly to GitHub Releases.
+Pushing a version tag (e.g., `git tag v1.2.0 && git push origin v1.2.0`) or triggering the `Release Mew Browser` GitHub Actions workflow builds and attaches `MewBrowserSetup-Standalone-win-x64.exe` (recommended), `MewBrowserSetup-win-x64.exe`, and `MewBrowser-win-x64.msix` directly to GitHub Releases.
 
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+K` | Open Command Palette |
-| `Ctrl+T` | New Tab |
-| `Ctrl+W` | Close Active Tab |
-| `Ctrl+Shift+T` | Reopen Closed Tab |
-| `Ctrl+Shift+D` | Duplicate Tab |
-| `Ctrl+Shift+N` | New Private Window |
-| `Ctrl+B` | Toggle Compact / Expanded Sidebar |
-| `Ctrl+L` / `Alt+D` | Focus Address Bar |
+| `Ctrl+T` / `Ctrl+W` | New Tab / Close Active Tab |
+| `Ctrl+Shift+T` / `Ctrl+Shift+D` | Reopen Closed Tab / Duplicate Tab |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / Previous Tab |
-| `Ctrl+1..9` | Jump to Tab 1–8 / Last Tab |
-| `Ctrl+\` | Toggle Split View |
-| `Ctrl+Alt+R` | Toggle Reader Mode |
-| `Ctrl+F` | Find in Page |
-| `Ctrl+D` | Bookmark / Unbookmark Page |
-| `Ctrl+Shift+O` / `Ctrl+H` / `Ctrl+J` | Bookmarks / History / Downloads |
-| `Ctrl+Shift+Delete` | Privacy & Clear Browsing Data |
-| `Ctrl+,` | Settings |
+| `Ctrl+1..8` / `Ctrl+9` | Jump to Tab 1–8 / Last Tab |
+| `Ctrl+L` / `Alt+D` | Focus Address Bar |
+| `Ctrl+K` / `Ctrl+E` | Focus Address Bar Search (`? `) |
+| `Ctrl+Shift+P` *(configurable)* | Open Command Palette |
+| `Ctrl+N` / `Ctrl+Shift+N` | New Window / New Private Window |
+| `Ctrl+R` / `F5` · `Ctrl+Shift+R` / `Ctrl+F5` | Reload / Hard Reload |
 | `Alt+Left` / `Alt+Right` | Back / Forward |
-| `F5` / `Ctrl+R` | Reload |
+| `Ctrl+F` (`F3` / `Shift+F3`) | Find in Page / Next / Previous |
+| `Ctrl+D` / `Ctrl+Shift+O` | Bookmark Page / Open Bookmarks |
+| `Ctrl+H` / `Ctrl+J` | History / Downloads |
+| `Ctrl+P` / `Ctrl+S` / `Ctrl+O` | Print / Save Page As / Open Local File |
+| `Ctrl+Shift+Delete` | Privacy & Clear Browsing Data |
+| `Ctrl+B` | Toggle Compact / Expanded Sidebar |
+| `Ctrl+\` / `Ctrl+Alt+R` | Toggle Split View / Reader Mode |
+| `Ctrl+,` | Settings |
 | `F11` | Toggle Full Screen |
 | `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom In / Out / Reset |
 
 ## Documentation
 
+- [UX Overhaul Report (v1.2.0)](docs/UX_OVERHAUL_REPORT.md)
+- [UX Audit Findings (v1.2.0)](docs/UX_OVERHAUL_AUDIT.md)
 - [Hardening Audit Report (v1.1.2)](docs/HARDENING_AUDIT_REPORT.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Development Log](docs/DEVELOPMENT_LOG.md)

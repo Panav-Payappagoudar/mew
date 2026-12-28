@@ -10,7 +10,7 @@
     CloseButtonText="Cancel"
     DefaultButton="Primary">
 
-    <ScrollViewer MaxHeight="520" MinWidth="480">
+    <ScrollViewer MaxHeight="520" HorizontalAlignment="Stretch">
         <StackPanel Spacing="14" Padding="0,4,4,0">
             <!-- Appearance -->
             <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
@@ -25,13 +25,14 @@
                 </StackPanel>
             </Border>
 
-            <!-- Search & Navigation -->
+            <!-- Search, Shortcuts & Navigation -->
             <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
                 <StackPanel Spacing="10">
-                    <TextBlock Text="Search &amp; Navigation" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="Search, Navigation &amp; Shortcuts" FontSize="13" FontWeight="SemiBold" />
                     <ComboBox x:Name="SearchEngineCombo" Header="Default Search Engine" HorizontalAlignment="Stretch" SelectionChanged="SearchEngineCombo_SelectionChanged" />
                     <TextBox x:Name="CustomSearchTemplateBox" Header="Custom Search URL ({query} placeholder)" PlaceholderText="https://example.com/search?q={query}" Visibility="Collapsed" />
                     <ToggleSwitch x:Name="HttpsUpgradeToggle" Header="Automatic HTTPS Upgrade for Typed Domains" />
+                    <ComboBox x:Name="CommandPaletteShortcutCombo" Header="Command Palette Shortcut (Ctrl+K reserved for Address Search)" HorizontalAlignment="Stretch" />
                 </StackPanel>
             </Border>
 
@@ -64,7 +65,7 @@
                         <Button x:Name="CheckUpdatesBtn" Content="Check for Updates" Click="CheckUpdatesBtn_Click" />
                         <Button x:Name="OpenReleasePageBtn" Content="Open Download Page" Visibility="Collapsed" Click="OpenReleasePageBtn_Click" />
                     </StackPanel>
-                    <TextBlock x:Name="UpdateResultText" Text="Version 1.1.2" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="UpdateResultText" Text="Version 1.2.0" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
         </StackPanel>

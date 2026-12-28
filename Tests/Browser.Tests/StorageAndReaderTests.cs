@@ -159,6 +159,38 @@ public class StorageAndReaderTests : IDisposable
         Assert.NotEmpty(Directory.GetFiles(_tempDir, "corrupt_mew.db.corrupt.*"));
     }
 
+    [Fact]
+    public void SettingsStore_And_WindowPlacementCalculator_HandleMultiMonitorDisconnectsAndScaling()
+    {
+        var store = new SettingsStore(_db);
+        var offscreenSaved = new WindowPlacementState(3200, 120, 1400, 900, IsMaximized: false);
+        store.SaveWindowPlacement(offscreenSaved);
+
+        var loaded = store.LoadWindowPlacement();
+        Assert.NotNull(loaded);
+        Assert.Equal(3200, loaded!.X);
+
+        var primary = new PixelRect(0, 0, 1920, 1152);
+        var safeAfterDisconnect = WindowPlacementCalculator.ClampToMonitorWorkArea(
+            loaded,
+            [primary],
+            primary,
+            rasterizationScale: 1.5);
+
+        Assert.True(safeAfterDisconnect.X >= primary.X);
+        Assert.True(safeAfterDisconnect.Y >= primary.Y);
+        Assert.True(safeAfterDisconnect.X + safeAfterDisconnect.Width <= primary.X + primary.Width);
+        Assert.True(safeAfterDisconnect.Y + safeAfterDisconnect.Height <= primary.Y + primary.Height);
+
+        var tiny = WindowPlacementCalculator.ClampToMonitorWorkArea(
+            new WindowPlacementState(100, 100, 200, 150, IsMaximized: false),
+            [primary],
+            primary,
+            rasterizationScale: 2.0);
+        Assert.Equal(1040, tiny.Width);
+        Assert.Equal(800, tiny.Height);
+    }
+
     public void Dispose()
     {
         try

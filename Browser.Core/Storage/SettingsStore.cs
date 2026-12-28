@@ -8,10 +8,35 @@ public sealed class SettingsStore
 {
     private readonly SqliteDatabase _db;
     private const string SettingsKey = "browser_settings_v1";
+    private const string PlacementKey = "window_placement_v1";
 
     public SettingsStore(SqliteDatabase db)
     {
         _db = db;
+    }
+
+    public WindowPlacementState? LoadWindowPlacement()
+    {
+        var raw = GetString(PlacementKey);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<WindowPlacementState>(raw);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public void SaveWindowPlacement(WindowPlacementState placement)
+    {
+        var json = JsonSerializer.Serialize(placement);
+        SetString(PlacementKey, json);
     }
 
     public BrowserSettings Load()
