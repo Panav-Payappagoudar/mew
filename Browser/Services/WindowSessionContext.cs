@@ -20,6 +20,7 @@ public sealed class WindowSessionContext
     public SidebarViewModel Sidebar { get; }
     public OmniboxSuggestionService Suggestions { get; }
     public SessionPersistenceService? SessionPersistence { get; }
+    public WindowCoordinationCallbacks? Coordinator { get; }
 
     public WindowSessionContext(
         bool isPrivateWindow,
@@ -32,7 +33,8 @@ public sealed class WindowSessionContext
         SplitViewState splitView,
         FaviconCacheService faviconCache,
         DownloadManagerService downloadManager,
-        SessionPersistenceService? sessionPersistence = null)
+        SessionPersistenceService? sessionPersistence = null,
+        WindowCoordinationCallbacks? coordinator = null)
     {
         IsPrivateWindow = isPrivateWindow;
         WasCrashRecovered = wasCrashRecovered;
@@ -40,7 +42,12 @@ public sealed class WindowSessionContext
         WorkspaceManager = workspaceManager;
         SplitView = splitView;
         SessionPersistence = sessionPersistence;
-        Sidebar = new SidebarViewModel(tabManager, workspaceManager, settings, faviconCache, downloadManager);
-        Suggestions = new OmniboxSuggestionService(tabManager, bookmarks, history);
+        Coordinator = coordinator;
+        Sidebar = new SidebarViewModel(tabManager, workspaceManager, settings, faviconCache, downloadManager, isPrivateWindow, WindowId, coordinator);
+        Suggestions = new OmniboxSuggestionService(
+            tabManager,
+            bookmarks,
+            history,
+            coordinator is null ? null : q => coordinator.SearchOtherWindowTabs(WindowId, isPrivateWindow, q));
     }
 }

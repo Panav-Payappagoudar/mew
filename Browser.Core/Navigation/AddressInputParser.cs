@@ -41,7 +41,13 @@ public static partial class AddressInputParser
             return new ParsedAddressResult(ParsedInputKind.Empty, string.Empty, string.Empty);
         }
 
-        var trimmed = rawInput.Trim();
+        var trimmed = rawInput.Replace("\r", string.Empty, StringComparison.Ordinal)
+            .Replace("\n", string.Empty, StringComparison.Ordinal)
+            .Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return new ParsedAddressResult(ParsedInputKind.Empty, string.Empty, string.Empty);
+        }
 
         // Explicit search prefix from Ctrl+K / Ctrl+E or manual "? query"
         if (trimmed.StartsWith("?", StringComparison.Ordinal))

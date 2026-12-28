@@ -72,6 +72,8 @@ public sealed partial class TabItemViewModel : ObservableObject
 
     public string PinMenuText => IsPinned ? "Unpin Tab" : "Pin Tab";
     public string MuteMenuText => IsMuted ? "Unmute Tab" : "Mute Tab";
+    public bool ShowAudioIndicator => IsAudioPlaying || IsMuted;
+    public string AudioIndicatorGlyph => IsMuted ? "\uE74F" : "\uE767";
 
     public TabItemViewModel(BrowserTabModel model)
     {
@@ -81,6 +83,7 @@ public sealed partial class TabItemViewModel : ObservableObject
         IsPinned = model.IsPinned;
         IsLoading = model.IsLoading;
         IsAudioPlaying = model.IsAudioPlaying;
+        IsMuted = model.IsMuted;
         GroupId = model.GroupId;
         LifecycleState = model.LifecycleState;
         UpdateDerivedState();
@@ -93,6 +96,7 @@ public sealed partial class TabItemViewModel : ObservableObject
         IsPinned = Model.IsPinned;
         IsLoading = Model.IsLoading;
         IsAudioPlaying = Model.IsAudioPlaying;
+        IsMuted = Model.IsMuted;
         GroupId = Model.GroupId;
         LifecycleState = Model.LifecycleState;
         IsActive = isActive;
@@ -131,6 +135,8 @@ public sealed partial class TabItemViewModel : ObservableObject
         TooltipText = string.IsNullOrWhiteSpace(Url) ? Title : $"{Title}\n{Url}";
         OnPropertyChanged(nameof(PinMenuText));
         OnPropertyChanged(nameof(MuteMenuText));
+        OnPropertyChanged(nameof(ShowAudioIndicator));
+        OnPropertyChanged(nameof(AudioIndicatorGlyph));
         OnPropertyChanged(nameof(IsSuspendedOrDiscarded));
     }
 }

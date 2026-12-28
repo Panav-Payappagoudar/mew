@@ -23,6 +23,7 @@ public sealed class TabManager : ITabManager
     public event Action<BrowserTabModel?>? ActiveTabChanged;
     public event Action<BrowserTabModel>? TabClosing;
     public event Action<BrowserTabModel>? TabRestored;
+    public event Action<ClosedTabEntry>? TabClosedRecorded;
 
     public TabManager(Guid? initialSpaceId = null)
     {
@@ -168,7 +169,11 @@ public sealed class TabManager : ITabManager
         SelectTab(spaceTabs[clamped].Id);
     }
 
-    public void CloseTab(Guid tabId)
+    public void CloseTab(Guid tabId) => CloseTabInternal(tabId, recordHistory: true);
+
+    public void RemoveTabWithoutRecordingHistory(Guid tabId) => CloseTabInternal(tabId, recordHistory: false);
+
+    private void CloseTabInternal(Guid tabId, bool recordHistory)
     {
         var tab = FindTab(tabId);
         if (tab is null)
@@ -180,7 +185,10 @@ public sealed class TabManager : ITabManager
         var spaceTabsBefore = GetTabsForSpace(spaceId).ToList();
         var closedIdx = spaceTabsBefore.FindIndex(t => t.Id == tab.Id);
 
-        RecordClosedTab(tab);
+        if (recordHistory)
+        {
+            RecordClosedTab(tab);
+        }
         TabClosing?.Invoke(tab);
         _tabs.Remove(tab);
         ReindexSpaceTabs(spaceId);
@@ -545,6 +553,20 @@ public sealed class TabManager : ITabManager
         }
     }
 
+    public void LoadClosedHistory(IEnumerable<ClosedTabEntry> entries)
+    {
+        _closedStack.Clear();
+        // Entries ordered oldest->newest so the most recently closed entry sits on top of the stack
+        foreach (var entry in entries
+            .Where(e => !string.IsNullOrWhiteSpace(e.Url))
+            .OrderBy(e => e.ClosedUtc)
+            .TakeLast(MaxClosedTabHistory))
+        {
+            _closedStack.Push(entry);
+        }
+        TabsChanged?.Invoke();
+    }
+
     private void RecordClosedTab(BrowserTabModel tab)
     {
         if (tab.IsPrivate || tab.IsBlankStartPage)
@@ -562,13 +584,15 @@ public sealed class TabManager : ITabManager
             }
         }
 
-        _closedStack.Push(new ClosedTabEntry(
+        var entry = new ClosedTabEntry(
             tab.Url,
             tab.Title,
             tab.FaviconUrl,
             tab.SpaceId,
             tab.GroupId,
             tab.IsPinned,
-            DateTimeOffset.UtcNow));
+            DateTimeOffset.UtcNow);
+        _closedStack.Push(entry);
+        TabClosedRecorded?.Invoke(entry);
     }
 }

@@ -19,6 +19,7 @@ public sealed class BrowserTabModel
     public bool CanGoBack { get; set; }
     public bool CanGoForward { get; set; }
     public bool IsAudioPlaying { get; set; }
+    public bool IsMuted { get; set; }
     public bool HasUnsavedInputHint { get; set; }
     public bool IsReaderModeActive { get; set; }
     public double ZoomFactor { get; set; } = 1.0;

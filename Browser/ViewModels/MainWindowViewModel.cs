@@ -34,6 +34,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private readonly SitePermissionStore _permissionStore;
     private readonly WorkspaceManager _workspaceManager;
     private readonly OmniboxSuggestionService _suggestionsService;
+    private readonly Guid _windowId;
+    private readonly WindowCoordinationCallbacks? _coordinator;
 
     public bool IsPrivateWindow { get; }
     public ITabManager TabManager { get; }
@@ -41,6 +43,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public SplitViewState SplitView { get; }
     public ObservableCollection<OmniboxSuggestion> Suggestions { get; } = [];
     public ObservableCollection<QuickPinItem> QuickPins { get; } = [];
+    public ObservableCollection<BookmarkEntry> BookmarksBarItems { get; } = [];
     public ObservableCollection<CommandPaletteEntry> PaletteItems { get; } = [];
 
     [ObservableProperty]
@@ -132,6 +135,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public string CommandPaletteMenuText => $"Command Palette ({CommandPaletteShortcutDisplay})";
 
     [ObservableProperty]
+    public partial string SiteSecurityGlyph { get; set; } = "\uE83D";
+
+    [ObservableProperty]
+    public partial string SiteCertificateDetail { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasSiteCertificateDetail { get; set; }
+
+    [ObservableProperty]
+    public partial string SiteMixedContentDetail { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasSiteMixedContentDetail { get; set; }
+
+    [ObservableProperty]
     public partial bool HasActiveSiteHost { get; set; }
 
     [ObservableProperty]
@@ -182,6 +200,21 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsCrashRecoveryBannerOpen { get; set; }
 
+    [ObservableProperty]
+    public partial bool IsPopupBlockedBannerOpen { get; set; }
+
+    [ObservableProperty]
+    public partial string BlockedPopupMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool ShowBookmarksBar { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsDownloadToastOpen { get; set; }
+
+    [ObservableProperty]
+    public partial string DownloadToastMessage { get; set; } = string.Empty;
+
     public string BookmarkStarGlyph => IsCurrentPageBookmarked ? "\uE735" : "\uE734";
 
     public BrowserTabModel? FocusedTargetTab
@@ -221,6 +254,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public event Action? FocusAddressBarRequested;
     public event Action? FocusSearchBarRequested;
     public event Action? OpenCommandPaletteRequested;
+    public event Action? OpenBlockedPopupOnceRequested;
+    public event Action? AlwaysAllowBlockedPopupsRequested;
+    public event Action? BookmarksBarPreferenceChanged;
+    public event Action? OpenLastDownloadRequested;
+    public event Action? ShowLastDownloadInFolderRequested;
+    public event Action? OpenDevToolsRequested;
+    public event Action? ViewPageSourceRequested;
 
     public MainWindowViewModel(
         BrowserSettings settings,
@@ -239,6 +279,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         _permissionStore = permissionStore;
         _workspaceManager = sessionContext.WorkspaceManager;
         _suggestionsService = sessionContext.Suggestions;
+        _windowId = sessionContext.WindowId;
+        _coordinator = sessionContext.Coordinator;
         IsPrivateWindow = sessionContext.IsPrivateWindow;
         IsCrashRecoveryBannerOpen = sessionContext.WasCrashRecovered;
         TabManager = sessionContext.TabManager;
@@ -246,6 +288,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SplitView = sessionContext.SplitView;
         ReaderFontSize = settings.ReaderFontSize;
         IsReaderDarkTheme = settings.ReaderDarkBackground;
+        ShowBookmarksBar = settings.ShowBookmarksBar;
         CommandPaletteShortcutDisplay = ShortcutRegistry.NormalizeCommandPaletteShortcut(settings.CommandPaletteShortcut);
 
         SplitView.Changed += () =>
@@ -266,6 +309,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         RefreshQuickPins();
+        RefreshBookmarksBar();
     }
 
     [RelayCommand]
@@ -332,6 +376,12 @@ public sealed partial class MainWindowViewModel : ObservableObject
         IsSuggestionsOpen = false;
         if (suggestion.Kind == SuggestionKind.OpenTab && suggestion.TabId is { } tid)
         {
+            if (suggestion.WindowId is { } targetWinId && targetWinId != _windowId)
+            {
+                _coordinator?.FocusTabInWindow(targetWinId, tid);
+                return;
+            }
+
             if (TabManager.Tabs.FirstOrDefault(t => t.Id == tid) is { } tab &&
                 tab.SpaceId != TabManager.ActiveSpaceId)
             {
@@ -342,6 +392,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
 
         await SubmitAddressAsync(suggestion.Url);
+    }
+
+    [RelayCommand]
+    private void OpenBlockedPopupOnce()
+    {
+        IsPopupBlockedBannerOpen = false;
+        OpenBlockedPopupOnceRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    private void AlwaysAllowBlockedPopups()
+    {
+        IsPopupBlockedBannerOpen = false;
+        AlwaysAllowBlockedPopupsRequested?.Invoke();
     }
 
     [RelayCommand]
@@ -460,6 +524,55 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
         OnPropertyChanged(nameof(BookmarkStarGlyph));
         RefreshQuickPins();
+        RefreshBookmarksBar();
+    }
+
+    public void RefreshBookmarksBar()
+    {
+        BookmarksBarItems.Clear();
+        foreach (var bm in _bookmarks.GetToolbarBookmarks().Take(24))
+        {
+            BookmarksBarItems.Add(bm);
+        }
+    }
+
+    [RelayCommand]
+    private void ToggleBookmarksBar()
+    {
+        ShowBookmarksBar = !ShowBookmarksBar;
+        _settings.ShowBookmarksBar = ShowBookmarksBar;
+        if (ShowBookmarksBar)
+        {
+            RefreshBookmarksBar();
+        }
+        BookmarksBarPreferenceChanged?.Invoke();
+    }
+
+    [RelayCommand]
+    private void OpenLastDownload()
+    {
+        IsDownloadToastOpen = false;
+        OpenLastDownloadRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    private void ShowLastDownloadInFolder()
+    {
+        IsDownloadToastOpen = false;
+        ShowLastDownloadInFolderRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    private void OpenDevTools() => OpenDevToolsRequested?.Invoke();
+
+    [RelayCommand]
+    private void ViewPageSource() => ViewPageSourceRequested?.Invoke();
+
+    [RelayCommand]
+    private async Task GoHomeAsync()
+    {
+        var home = string.IsNullOrWhiteSpace(_settings.HomepageUrl) ? "mew://newtab" : _settings.HomepageUrl;
+        await SubmitAddressAsync(home);
     }
 
     [RelayCommand]
@@ -584,10 +697,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
             new("Toggle Split View", "Browse two pages side-by-side", "Ctrl+\\", () => ToggleSplitWithNewTab()),
             new("Reader Mode", "Clean article view on current page", "Ctrl+Alt+R", () => _ = ToggleReaderModeRequested?.Invoke()),
             new("Find in Page", "Search text inside current page", "Ctrl+F", () => OpenFindBar()),
+            new("Developer Tools", "Inspect DOM, Console & Network", "F12", OpenDevTools),
+            new("View Page Source", "Open HTML source in a new tab", "Ctrl+U", ViewPageSource),
+            new("Home Page", "Navigate active tab to homepage", "Alt+Home", () => _ = GoHomeAsync()),
             new("Print Page...", "Print or export current page to PDF", "Ctrl+P", () => PrintPage()),
             new("Save Page As...", "Save current page to disk", "Ctrl+S", () => SavePage()),
             new("Open Local File...", "Open HTML, PDF, or media file", "Ctrl+O", () => OpenFile()),
             new("Bookmarks", "Browse saved bookmarks", "Ctrl+Shift+O", () => Sidebar.OpenBookmarksCommand.Execute(null)),
+            new("Toggle Bookmarks Bar", "Show or hide quick bookmarks toolbar", "Ctrl+Shift+B", ToggleBookmarksBar),
             new("History", "View browsing history", "Ctrl+H", () => Sidebar.OpenHistoryCommand.Execute(null)),
             new("Downloads", "View downloaded files", "Ctrl+J", () => Sidebar.OpenDownloadsCommand.Execute(null)),
             new("Clear Browsing Data...", "Clear history, cookies & cached data", "Ctrl+Shift+Delete", () => OpenPrivacyDialog()),
@@ -618,6 +735,31 @@ public sealed partial class MainWindowViewModel : ObservableObject
                 }
                 TabManager.SelectTab(captured.Id);
             }));
+        }
+
+        if (TabManager.ActiveTab is { } activeForMove && !activeForMove.IsBlankStartPage)
+        {
+            var moveId = activeForMove.Id;
+            candidates.Add(new CommandPaletteEntry(
+                "Move Active Tab to New Window",
+                "Detach current tab into an independent browser window",
+                "",
+                () => _ = _coordinator?.MoveTabToWindowAsync(_windowId, moveId, null)));
+        }
+
+        if (_coordinator is not null)
+        {
+            foreach (var ext in _coordinator.SearchOtherWindowTabs(_windowId, IsPrivateWindow, string.Empty))
+            {
+                if (ext.WindowId is { } wid && ext.TabId is { } tid)
+                {
+                    candidates.Add(new CommandPaletteEntry(
+                        ext.Title,
+                        $"{ext.Subtitle} · {AddressInputParser.FormatDisplayUrl(ext.Url)}",
+                        "Window",
+                        () => _coordinator.FocusTabInWindow(wid, tid)));
+                }
+            }
         }
 
         if (!string.IsNullOrEmpty(q))
@@ -900,6 +1042,11 @@ public sealed partial class MainWindowViewModel : ObservableObject
             HasActiveSiteHost = false;
             IsCurrentSiteSecure = false;
             IsCurrentSiteAllowlisted = false;
+            SiteSecurityGlyph = "\uE83D";
+            HasSiteCertificateDetail = false;
+            SiteCertificateDetail = string.Empty;
+            HasSiteMixedContentDetail = false;
+            SiteMixedContentDetail = string.Empty;
             SiteHostLabel = "Mew Start Page";
             SiteSecurityLabel = "Local native view";
             SiteAllowlistButtonText = "Pause blocking on this site";
@@ -910,10 +1057,45 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
         HasActiveSiteHost = true;
         SiteHostLabel = uri.Host;
-        IsCurrentSiteSecure = uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase);
-        SiteSecurityLabel = IsCurrentSiteSecure
-            ? "Connection is encrypted (HTTPS)"
-            : $"Unencrypted ({uri.Scheme.ToUpperInvariant()})";
+        var sec = host?.CurrentSecurityInfo;
+        bool isHttps = uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase);
+        bool hasCertErr = sec?.HasCertificateError == true || sec?.SecurityState == "insecure-broken";
+        bool hasMixed = !string.IsNullOrWhiteSpace(sec?.MixedContentWarning);
+
+        IsCurrentSiteSecure = isHttps && !hasCertErr && !hasMixed;
+        SiteSecurityGlyph = hasCertErr ? "\uE814" : (IsCurrentSiteSecure ? "\uE72E" : "\uE7BA");
+
+        if (hasCertErr)
+        {
+            SiteSecurityLabel = $"Certificate error ({sec?.ErrorStatusText ?? "Untrusted"})";
+        }
+        else if (hasMixed)
+        {
+            SiteSecurityLabel = "HTTPS with mixed content warning";
+        }
+        else
+        {
+            SiteSecurityLabel = isHttps
+                ? "Connection is encrypted (HTTPS)"
+                : $"Unencrypted ({uri.Scheme.ToUpperInvariant()})";
+        }
+
+        if (sec is not null && (!string.IsNullOrWhiteSpace(sec.Issuer) || !string.IsNullOrWhiteSpace(sec.Subject)))
+        {
+            var issuer = string.IsNullOrWhiteSpace(sec.Issuer) ? "Unknown CA" : sec.Issuer;
+            var expiry = sec.ValidToUtc is { } vt ? $" · Valid until {vt.ToLocalTime():yyyy-MM-dd}" : string.Empty;
+            SiteCertificateDetail = $"Certificate issued by {issuer}{expiry}";
+            HasSiteCertificateDetail = true;
+        }
+        else
+        {
+            SiteCertificateDetail = string.Empty;
+            HasSiteCertificateDetail = false;
+        }
+
+        SiteMixedContentDetail = sec?.MixedContentWarning ?? string.Empty;
+        HasSiteMixedContentDetail = !string.IsNullOrWhiteSpace(SiteMixedContentDetail);
+
         IsCurrentSiteAllowlisted = _filterEngine.IsSiteAllowlisted(uri.Host);
         SiteAllowlistButtonText = IsCurrentSiteAllowlisted
             ? "Resume blocking on this site"

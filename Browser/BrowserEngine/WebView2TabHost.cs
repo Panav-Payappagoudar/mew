@@ -1,5 +1,7 @@
 using System;
 using System.Globalization;
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Browser.AdBlocking;
@@ -19,6 +21,15 @@ using DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue;
 
 namespace Browser.BrowserEngine;
 
+public sealed record SiteSecuritySnapshot(
+    string SecurityState,
+    string? Subject,
+    string? Issuer,
+    DateTimeOffset? ValidToUtc,
+    string? MixedContentWarning,
+    bool HasCertificateError,
+    string? ErrorStatusText);
+
 public sealed class WebView2TabHost : IDisposable
 {
     private readonly IWebView2EnvironmentService _environmentService;
@@ -34,17 +45,24 @@ public sealed class WebView2TabHost : IDisposable
     private WebView2? _webView;
     private IDisposable? _blockerAttachment;
     private bool _isInitialized;
+    private bool _hasCrashed;
     private bool _disposed;
     private bool _isEditableFocused;
     private string? _pendingUrl;
+    private string? _lastHostInitiatedUrl;
+    private bool _isCurrentViewSource;
     private bool _isPrivate;
     private string _profileName = "Default";
     private double _pendingRestoreScrollY;
     private ulong _activeNavigationId;
+    private CoreWebView2DevToolsProtocolEventReceiver? _securityEventReceiver;
+    private CoreWebView2DevToolsProtocolEventReceiver? _visibleSecurityEventReceiver;
 
     public Guid TabId { get; }
     public WebView2? Control => _webView;
     public CoreWebView2? Core => _webView?.CoreWebView2;
+    public SiteSecuritySnapshot CurrentSecurityInfo { get; private set; } =
+        new("neutral", null, null, null, null, false, null);
     public bool IsInitialized => _isInitialized;
     public bool IsSuspended => _webView?.CoreWebView2?.IsSuspended ?? false;
     public string CurrentUrl { get; private set; } = string.Empty;
@@ -63,7 +81,8 @@ public sealed class WebView2TabHost : IDisposable
     public event Action<WebView2TabHost>? StateChanged;
     public event Action<WebView2TabHost, ImageSource?, string?>? FaviconUpdated;
     public event Action<WebView2TabHost, ErrorPageInfo>? NavigationFailed;
-    public event Action<WebView2TabHost, string>? NewWindowRequested;
+    public event Action<WebView2TabHost, CoreWebView2NewWindowRequestedEventArgs>? NewWindowRequested;
+    public event Action<WebView2TabHost>? WindowCloseRequested;
     public event Action<WebView2TabHost, bool>? FullScreenChanged;
     public event Action<WebView2TabHost, CoreWebView2ProcessFailedKind>? ProcessCrashed;
     public event Action<WebView2TabHost, bool>? UnsavedInputChanged;
@@ -72,6 +91,7 @@ public sealed class WebView2TabHost : IDisposable
     public event Action<WebView2TabHost, int, int>? FindMatchCountChanged;
     public event Action<WebView2TabHost, int>? BlockedCountChanged;
     public event Action<WebView2TabHost, VirtualKey, ShortcutModifiers>? ShellShortcutPressed;
+    public event Action<WebView2TabHost, WebView2>? ControlRecreated;
 
     public bool IsSecureHttps => CurrentUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
@@ -211,12 +231,27 @@ public sealed class WebView2TabHost : IDisposable
             core.IsMutedChanged += OnAudioStateChanged;
             core.ContainsFullScreenElementChanged += OnFullScreenChanged;
             core.NewWindowRequested += OnNewWindowRequested;
+            core.WindowCloseRequested += OnWindowCloseRequested;
             core.ProcessFailed += OnProcessFailed;
             core.WebMessageReceived += OnWebMessageReceived;
             core.DownloadStarting += OnDownloadStarting;
             core.PermissionRequested += OnPermissionRequested;
+            core.ServerCertificateErrorDetected += OnServerCertificateErrorDetected;
             core.Find.MatchCountChanged += OnFindMatchesChanged;
             core.Find.ActiveMatchIndexChanged += OnFindMatchesChanged;
+
+            _securityEventReceiver = core.GetDevToolsProtocolEventReceiver("Security.securityStateChanged");
+            _securityEventReceiver.DevToolsProtocolEventReceived += OnSecurityStateChanged;
+            _visibleSecurityEventReceiver = core.GetDevToolsProtocolEventReceiver("Security.visibleSecurityStateChanged");
+            _visibleSecurityEventReceiver.DevToolsProtocolEventReceived += OnVisibleSecurityStateChanged;
+            try
+            {
+                await core.CallDevToolsProtocolMethodAsync("Security.enable", "{}");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "CDP Security.enable unavailable");
+            }
 
             _privacyService.ApplyProfileAndSecuritySettings(core, _isPrivate);
             _blockerAttachment = _blockerService.AttachToWebView(
@@ -273,6 +308,11 @@ public sealed class WebView2TabHost : IDisposable
             catch (ObjectDisposedException)
             {
             }
+
+            if (_disposed)
+            {
+                try { _initLock.Dispose(); } catch { }
+            }
         }
     }
 
@@ -283,9 +323,15 @@ public sealed class WebView2TabHost : IDisposable
             return;
         }
 
+        if (_hasCrashed)
+        {
+            RecreateWebViewControl();
+        }
+
         _pendingRestoreScrollY = restoreScrollY;
         HasUnsavedInput = false;
         _pendingUrl = url;
+        _lastHostInitiatedUrl = url;
         CurrentUrl = url;
         IsLoading = true;
         StateChanged?.Invoke(this);
@@ -330,6 +376,24 @@ public sealed class WebView2TabHost : IDisposable
         _webView.CoreWebView2.Navigate(url);
     }
 
+    private void RecreateWebViewControl()
+    {
+        if (_disposed) return;
+
+        DetachCoreHandlers();
+        if (_webView is not null)
+        {
+            _webView.PreviewKeyDown -= OnWebViewPreviewKeyDown;
+            try { _webView.Close(); } catch { }
+            _webView = null;
+        }
+
+        _isInitialized = false;
+        _hasCrashed = false;
+        var fresh = EnsureControlCreated();
+        ControlRecreated?.Invoke(this, fresh);
+    }
+
     public async Task<double> CaptureScrollYAsync()
     {
         if (_webView?.CoreWebView2 is not { } core || core.IsSuspended)
@@ -367,44 +431,65 @@ public sealed class WebView2TabHost : IDisposable
 
     public void Reload()
     {
-        if (_webView?.CoreWebView2 is not null)
+        if (!_hasCrashed && _webView?.CoreWebView2 is { } core)
         {
-            if (_webView.CoreWebView2.IsSuspended)
+            try
             {
-                _webView.CoreWebView2.Resume();
-            }
+                if (core.IsSuspended)
+                {
+                    core.Resume();
+                }
 
-            _webView.CoreWebView2.Reload();
+                core.Reload();
+                return;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "WebView2 Reload failed for tab {TabId}; recreating host", TabId);
+                _hasCrashed = true;
+            }
         }
-        else if (!string.IsNullOrWhiteSpace(_pendingUrl))
+
+        var target = !string.IsNullOrWhiteSpace(_pendingUrl) ? _pendingUrl : CurrentUrl;
+        if (!string.IsNullOrWhiteSpace(target))
         {
-            _ = NavigateAsync(_pendingUrl);
+            _ = NavigateAsync(target);
         }
     }
 
     public async Task HardReloadAsync()
     {
-        if (_webView?.CoreWebView2 is { } core)
+        if (!_hasCrashed && _webView?.CoreWebView2 is { } core)
         {
-            if (core.IsSuspended)
-            {
-                core.Resume();
-            }
-
             try
             {
+                if (core.IsSuspended)
+                {
+                    core.Resume();
+                }
+
                 await core.CallDevToolsProtocolMethodAsync("Page.reload", "{\"ignoreCache\":true}");
                 return;
             }
             catch (Exception ex)
             {
-                _logger.LogDebug(ex, "Hard reload CDP call fell back to standard Reload");
+                _logger.LogDebug(ex, "Hard reload CDP call fell back for tab {TabId}", TabId);
+                try
+                {
+                    core.Reload();
+                    return;
+                }
+                catch
+                {
+                    _hasCrashed = true;
+                }
             }
-            core.Reload();
         }
-        else if (!string.IsNullOrWhiteSpace(_pendingUrl))
+
+        var target = !string.IsNullOrWhiteSpace(_pendingUrl) ? _pendingUrl : CurrentUrl;
+        if (!string.IsNullOrWhiteSpace(target))
         {
-            await NavigateAsync(_pendingUrl);
+            await NavigateAsync(target);
         }
     }
 
@@ -481,6 +566,29 @@ public sealed class WebView2TabHost : IDisposable
     public void FindPrevious() => _webView?.CoreWebView2?.Find.FindPrevious();
     public void StopFind() => _webView?.CoreWebView2?.Find.Stop();
 
+    public void OpenDevTools()
+    {
+        if (!_hasCrashed && _webView?.CoreWebView2 is { } core)
+        {
+            try
+            {
+                core.OpenDevToolsWindow();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "OpenDevToolsWindow failed");
+            }
+        }
+    }
+
+    public void InitializeDefaultZoomFactor(double defaultFactor)
+    {
+        if (Math.Abs(ZoomFactor - 1.0) < 0.001 && Math.Abs(defaultFactor - 1.0) > 0.01)
+        {
+            ZoomFactor = Math.Clamp(defaultFactor, 0.5, 2.5);
+        }
+    }
+
     public async Task<string?> ExecuteScriptRawAsync(string script)
     {
         if (_webView?.CoreWebView2 is not { } core || core.IsSuspended)
@@ -538,35 +646,93 @@ public sealed class WebView2TabHost : IDisposable
     {
         if (Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri))
         {
-            // Prevent remote http/https documents from navigating into local filesystem paths
-            bool isRemoteOrigin = !string.IsNullOrEmpty(CurrentUrl) &&
-                                  (CurrentUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                                   CurrentUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase));
-            if (isRemoteOrigin && uri.Scheme.Equals("file", StringComparison.OrdinalIgnoreCase) && args.IsRedirected)
+            if (SecurityNavigationPolicy.ShouldBlockRendererFileNavigation(
+                    CurrentUrl,
+                    args.Uri,
+                    _lastHostInitiatedUrl,
+                    args.IsRedirected))
             {
                 args.Cancel = true;
+                _logger.LogWarning("Blocked remote-to-file navigation attempt to {Uri}", args.Uri);
                 return;
             }
 
-            // Intercept non-browser external protocols (mailto:, tel:, etc.) cleanly
-            if (uri.Scheme is not ("http" or "https" or "file" or "about" or "data" or "blob" or "javascript"))
+            if (string.Equals(uri.Scheme, "view-source", StringComparison.OrdinalIgnoreCase))
             {
+                var inner = args.Uri["view-source:".Length..];
+                if (!Uri.TryCreate(inner, UriKind.Absolute, out var innerUri) ||
+                    innerUri.Scheme is not ("http" or "https" or "file"))
+                {
+                    args.Cancel = true;
+                    return;
+                }
+
+                var hostInitInner = _lastHostInitiatedUrl is { } hostInit &&
+                    hostInit.StartsWith("view-source:", StringComparison.OrdinalIgnoreCase)
+                        ? hostInit["view-source:".Length..]
+                        : _lastHostInitiatedUrl;
+
+                if (SecurityNavigationPolicy.ShouldBlockRendererFileNavigation(
+                        CurrentUrl,
+                        inner,
+                        hostInitInner,
+                        args.IsRedirected))
+                {
+                    args.Cancel = true;
+                    _logger.LogWarning("Blocked remote-to-view-source-file navigation attempt to {Uri}", args.Uri);
+                    return;
+                }
+            }
+            else if (uri.Scheme is not ("http" or "https" or "file" or "about" or "data" or "blob" or "javascript"))
+            {
+                // Intercept non-browser external protocols (mailto:, tel:, etc.) cleanly
                 args.Cancel = true;
                 ExternalProtocolRequested?.Invoke(this, args.Uri);
                 return;
             }
         }
 
+        var hostViewSourceTarget = _lastHostInitiatedUrl is { } initUrl &&
+            initUrl.StartsWith("view-source:", StringComparison.OrdinalIgnoreCase)
+                ? initUrl["view-source:".Length..]
+                : null;
+        bool hostViewSourceStart = hostViewSourceTarget is not null &&
+            (string.Equals(hostViewSourceTarget, args.Uri, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(hostViewSourceTarget.TrimEnd('/'), args.Uri.TrimEnd('/'), StringComparison.OrdinalIgnoreCase));
+
+        _lastHostInitiatedUrl = null;
+        _isCurrentViewSource = hostViewSourceStart ||
+                               args.Uri.StartsWith("view-source:", StringComparison.OrdinalIgnoreCase);
+        var displayUrl = _isCurrentViewSource && !args.Uri.StartsWith("view-source:", StringComparison.OrdinalIgnoreCase)
+            ? "view-source:" + args.Uri
+            : args.Uri;
         _activeNavigationId = args.NavigationId;
+        CurrentSecurityInfo = new SiteSecuritySnapshot(
+            displayUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? "secure" : "neutral",
+            null, null, null, null, false, null);
         IsLoading = true;
         _isEditableFocused = false;
         BlockedRequestCount = 0;
         BlockedCountChanged?.Invoke(this, 0);
         HasUnsavedInput = false;
         UnsavedInputChanged?.Invoke(this, false);
-        CurrentUrl = args.Uri;
-        _pendingUrl = args.Uri;
+        CurrentUrl = displayUrl;
+        _pendingUrl = displayUrl;
         StateChanged?.Invoke(this);
+    }
+
+    private string EffectiveSourceUrl(CoreWebView2 sender)
+    {
+        var src = sender.Source;
+        if (_isCurrentViewSource &&
+            !string.IsNullOrWhiteSpace(src) &&
+            !src.StartsWith("view-source:", StringComparison.OrdinalIgnoreCase) &&
+            (sender.DocumentTitle?.StartsWith("view-source:", StringComparison.OrdinalIgnoreCase) == true ||
+             (_pendingUrl?.StartsWith("view-source:", StringComparison.OrdinalIgnoreCase) ?? false)))
+        {
+            return "view-source:" + src;
+        }
+        return src;
     }
 
     private async void OnNavigationCompleted(CoreWebView2 sender, CoreWebView2NavigationCompletedEventArgs args)
@@ -578,12 +744,12 @@ public sealed class WebView2TabHost : IDisposable
         }
 
         IsLoading = false;
-        CurrentUrl = sender.Source;
+        CurrentUrl = EffectiveSourceUrl(sender);
         Title = string.IsNullOrWhiteSpace(sender.DocumentTitle) ? CurrentUrl : sender.DocumentTitle;
 
         if (args.IsSuccess)
         {
-            var cosmeticCss = _blockerService.GetCosmeticHideCss(sender.Source);
+            var cosmeticCss = _isCurrentViewSource ? string.Empty : _blockerService.GetCosmeticHideCss(sender.Source);
             if (!string.IsNullOrEmpty(cosmeticCss))
             {
                 try
@@ -646,7 +812,7 @@ public sealed class WebView2TabHost : IDisposable
 
     private void OnSourceChanged(CoreWebView2 sender, CoreWebView2SourceChangedEventArgs args)
     {
-        CurrentUrl = sender.Source;
+        CurrentUrl = EffectiveSourceUrl(sender);
         StateChanged?.Invoke(this);
     }
 
@@ -703,23 +869,31 @@ public sealed class WebView2TabHost : IDisposable
 
     private void OnNewWindowRequested(CoreWebView2 sender, CoreWebView2NewWindowRequestedEventArgs args)
     {
-        if (!string.IsNullOrWhiteSpace(args.Uri))
-        {
-            args.Handled = true;
-            NewWindowRequested?.Invoke(this, args.Uri);
-        }
+        NewWindowRequested?.Invoke(this, args);
+    }
+
+    private void OnWindowCloseRequested(CoreWebView2 sender, object args)
+    {
+        WindowCloseRequested?.Invoke(this);
     }
 
     private void OnProcessFailed(CoreWebView2 sender, CoreWebView2ProcessFailedEventArgs args)
     {
         _logger.LogError("WebView2 process failed: {Kind}, Reason: {Reason}", args.ProcessFailedKind, args.Reason);
+
+        if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.FrameRenderProcessExited)
+        {
+            // Subframe crashes should not replace the top-level document
+            return;
+        }
+
         IsLoading = false;
+        _hasCrashed = true;
+        _isInitialized = false;
+        DetachCoreHandlers();
 
         if (args.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited)
         {
-            _isInitialized = false;
-            _blockerAttachment?.Dispose();
-            _blockerAttachment = null;
             _environmentService.InvalidateEnvironment();
         }
 
@@ -732,6 +906,185 @@ public sealed class WebView2TabHost : IDisposable
 
     private void OnPermissionRequested(CoreWebView2 sender, CoreWebView2PermissionRequestedEventArgs args)
         => _privacyService.HandlePermissionRequested(sender, args, _dispatcherQueue, _xamlRootProvider, _isPrivate);
+
+    private void OnServerCertificateErrorDetected(CoreWebView2 sender, CoreWebView2ServerCertificateErrorDetectedEventArgs args)
+    {
+        var cert = args.ServerCertificate;
+        DateTimeOffset? validTo = null;
+        string? subject = cert?.Subject;
+        string? issuer = cert?.Issuer;
+
+        if (cert is not null)
+        {
+            if (cert.ValidTo > 0)
+            {
+                validTo = DateTimeOffset.FromUnixTimeSeconds((long)cert.ValidTo);
+            }
+            if (string.IsNullOrWhiteSpace(subject)) subject = cert.DisplayName;
+        }
+
+        bool isTopLevel = string.Equals(args.RequestUri, CurrentUrl, StringComparison.OrdinalIgnoreCase) ||
+                          string.Equals(args.RequestUri, _pendingUrl, StringComparison.OrdinalIgnoreCase);
+
+        if (isTopLevel)
+        {
+            CurrentSecurityInfo = new SiteSecuritySnapshot(
+                "insecure-broken",
+                subject,
+                issuer,
+                validTo,
+                null,
+                true,
+                args.ErrorStatus.ToString());
+            StateChanged?.Invoke(this);
+        }
+
+        _privacyService.HandleCertificateErrorRequested(args, isTopLevel, _dispatcherQueue, _xamlRootProvider);
+    }
+
+    private void OnSecurityStateChanged(CoreWebView2 sender, CoreWebView2DevToolsProtocolEventReceivedEventArgs args)
+    {
+        if (string.IsNullOrWhiteSpace(args.ParameterObjectAsJson))
+        {
+            return;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(args.ParameterObjectAsJson);
+            var root = doc.RootElement;
+            var secState = root.TryGetProperty("securityState", out var stEl)
+                ? stEl.GetString() ?? "neutral"
+                : "neutral";
+
+            string? subject = CurrentSecurityInfo.Subject;
+            string? issuer = CurrentSecurityInfo.Issuer;
+            DateTimeOffset? validTo = CurrentSecurityInfo.ValidToUtc;
+            string? mixedWarn = null;
+
+            if (root.TryGetProperty("explanations", out var expEl) && expEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var exp in expEl.EnumerateArray())
+                {
+                    if (exp.TryGetProperty("mixedContentType", out var mcEl))
+                    {
+                        var mc = mcEl.GetString();
+                        if (!string.IsNullOrWhiteSpace(mc) && !mc.Equals("none", StringComparison.OrdinalIgnoreCase))
+                        {
+                            mixedWarn = exp.TryGetProperty("summary", out var sumEl)
+                                ? sumEl.GetString()
+                                : $"Mixed content detected ({mc})";
+                        }
+                    }
+
+                    if (exp.TryGetProperty("certificate", out var certArr) &&
+                        certArr.ValueKind == JsonValueKind.Array &&
+                        certArr.GetArrayLength() > 0)
+                    {
+                        var b64 = certArr[0].GetString();
+                        if (!string.IsNullOrWhiteSpace(b64))
+                        {
+                            try
+                            {
+                                var rawBytes = Convert.FromBase64String(b64);
+                                using var cert = X509CertificateLoader.LoadCertificate(rawBytes);
+                                subject = cert.GetNameInfo(X509NameType.SimpleName, false);
+                                issuer = cert.GetNameInfo(X509NameType.SimpleName, true);
+                                validTo = new DateTimeOffset(cert.NotAfter.ToUniversalTime(), TimeSpan.Zero);
+                            }
+                            catch
+                            {
+                            }
+                        }
+                    }
+                }
+            }
+
+            CurrentSecurityInfo = CurrentSecurityInfo with
+            {
+                SecurityState = secState,
+                Subject = subject,
+                Issuer = issuer,
+                ValidToUtc = validTo,
+                MixedContentWarning = mixedWarn
+            };
+            StateChanged?.Invoke(this);
+        }
+        catch
+        {
+        }
+    }
+
+    private void OnVisibleSecurityStateChanged(CoreWebView2 sender, CoreWebView2DevToolsProtocolEventReceivedEventArgs args)
+    {
+        if (string.IsNullOrWhiteSpace(args.ParameterObjectAsJson))
+        {
+            return;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(args.ParameterObjectAsJson);
+            if (!doc.RootElement.TryGetProperty("visibleSecurityState", out var vss))
+            {
+                return;
+            }
+
+            var secState = vss.TryGetProperty("securityState", out var stEl)
+                ? stEl.GetString() ?? CurrentSecurityInfo.SecurityState
+                : CurrentSecurityInfo.SecurityState;
+
+            string? subject = CurrentSecurityInfo.Subject;
+            string? issuer = CurrentSecurityInfo.Issuer;
+            DateTimeOffset? validTo = CurrentSecurityInfo.ValidToUtc;
+            string? mixedWarn = CurrentSecurityInfo.MixedContentWarning;
+
+            if (vss.TryGetProperty("certificateSecurityState", out var css) && css.ValueKind == JsonValueKind.Object)
+            {
+                if (css.TryGetProperty("subjectName", out var subEl) && !string.IsNullOrWhiteSpace(subEl.GetString()))
+                {
+                    subject = subEl.GetString();
+                }
+
+                var rawIssuer = css.TryGetProperty("issuer", out var issEl) ? issEl.GetString() : null;
+                var protocol = css.TryGetProperty("protocol", out var protoEl) ? protoEl.GetString() : null;
+                if (!string.IsNullOrWhiteSpace(rawIssuer))
+                {
+                    issuer = string.IsNullOrWhiteSpace(protocol) ? rawIssuer : $"{rawIssuer} ({protocol})";
+                }
+
+                if (css.TryGetProperty("validTo", out var vtEl) && vtEl.TryGetDouble(out double validToEpoch) && validToEpoch > 0)
+                {
+                    validTo = DateTimeOffset.FromUnixTimeSeconds((long)validToEpoch);
+                }
+            }
+
+            if (vss.TryGetProperty("securityStateIssueIds", out var issuesEl) && issuesEl.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var iss in issuesEl.EnumerateArray())
+                {
+                    var id = iss.GetString() ?? string.Empty;
+                    if (id.Contains("mixed-content", StringComparison.OrdinalIgnoreCase))
+                    {
+                        mixedWarn = "Mixed HTTP subresource content detected on HTTPS page";
+                    }
+                }
+            }
+
+            CurrentSecurityInfo = CurrentSecurityInfo with
+            {
+                SecurityState = secState,
+                Subject = subject,
+                Issuer = issuer,
+                ValidToUtc = validTo,
+                MixedContentWarning = mixedWarn
+            };
+            StateChanged?.Invoke(this);
+        }
+        catch
+        {
+        }
+    }
 
     private void OnFindMatchesChanged(CoreWebView2Find sender, object args)
     {
@@ -801,16 +1154,21 @@ public sealed class WebView2TabHost : IDisposable
         _ => $"Network error ({status})."
     };
 
-    public void Dispose()
+    private void DetachCoreHandlers()
     {
-        if (_disposed)
-        {
-            return;
-        }
-
-        _disposed = true;
         _blockerAttachment?.Dispose();
         _blockerAttachment = null;
+
+        if (_securityEventReceiver is not null)
+        {
+            try { _securityEventReceiver.DevToolsProtocolEventReceived -= OnSecurityStateChanged; } catch { }
+            _securityEventReceiver = null;
+        }
+        if (_visibleSecurityEventReceiver is not null)
+        {
+            try { _visibleSecurityEventReceiver.DevToolsProtocolEventReceived -= OnVisibleSecurityStateChanged; } catch { }
+            _visibleSecurityEventReceiver = null;
+        }
 
         if (_webView?.CoreWebView2 is { } core)
         {
@@ -824,20 +1182,34 @@ public sealed class WebView2TabHost : IDisposable
             core.IsMutedChanged -= OnAudioStateChanged;
             core.ContainsFullScreenElementChanged -= OnFullScreenChanged;
             core.NewWindowRequested -= OnNewWindowRequested;
+            core.WindowCloseRequested -= OnWindowCloseRequested;
             core.ProcessFailed -= OnProcessFailed;
             core.WebMessageReceived -= OnWebMessageReceived;
             core.DownloadStarting -= OnDownloadStarting;
             core.PermissionRequested -= OnPermissionRequested;
+            core.ServerCertificateErrorDetected -= OnServerCertificateErrorDetected;
             core.Find.MatchCountChanged -= OnFindMatchesChanged;
             core.Find.ActiveMatchIndexChanged -= OnFindMatchesChanged;
         }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        DetachCoreHandlers();
 
         if (_webView is not null)
         {
             _webView.PreviewKeyDown -= OnWebViewPreviewKeyDown;
+            try { _webView.Close(); } catch { }
+            _webView = null;
         }
-        _webView?.Close();
-        _webView = null;
+
         if (_initLock.Wait(0))
         {
             _initLock.Dispose();

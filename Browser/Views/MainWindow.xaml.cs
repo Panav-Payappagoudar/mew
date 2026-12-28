@@ -28,6 +28,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.Web.WebView2.Core;
 using Windows.Foundation;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
@@ -61,14 +62,23 @@ public sealed partial class MainWindow : Window
     private readonly int _initialWindowIndex;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<MainWindow> _logger;
+    private const int MaxOpenChildPopups = 6;
+
     private readonly Dictionary<Guid, WebView2TabHost> _tabHosts = new();
+    private readonly List<PopupBrowserWindow> _childPopups = [];
+    private readonly HashSet<string> _privateSessionAllowedPopupOrigins = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _dialogGate = new(1, 1);
+    private readonly SemaphoreSlim _readerInitLock = new(1, 1);
     private readonly Debouncer _placementDebouncer = new(TimeSpan.FromMilliseconds(600));
     private readonly WindowPlacementHelper _placementHelper;
 
     private WebView2? _readerWebView;
     private ExtractedArticle? _currentReaderArticle;
     private WeakReference<Control>? _preOverlayFocus;
+    private string? _lastBlockedPopupUri;
+    private string? _lastBlockedPopupOrigin;
+    private bool _lastBlockedPopupPreferWindow;
+    private DownloadItemViewModel? _lastCompletedDownload;
     private bool _isAddressBoxFocused;
     private bool _isAddressBoxPointerOver;
     private bool _isDraggingSplitter;
@@ -80,7 +90,12 @@ public sealed partial class MainWindow : Window
     private bool _wasMaximizedBeforeFullScreen;
     private int _activeModalDialogCount;
 
+    public bool IsClosed => _isClosed;
     public MainWindowViewModel ViewModel { get; }
+    public WindowSessionContext SessionContext => _sessionContext;
+    public IReadOnlyList<PopupBrowserWindow> ChildPopups => _childPopups;
+    public int TotalPopupsOpenedCount { get; private set; }
+    public int BlockedPopupsCount { get; private set; }
 
     public MainWindow(
         WindowSessionContext sessionContext,
@@ -225,6 +240,7 @@ public sealed partial class MainWindow : Window
     public TabLifecycleCoordinator LifecycleCoordinator => _lifecycleCoordinator;
     public ProcessMemoryProfiler MemoryProfiler => _memoryProfiler;
     public DownloadManagerService DownloadManager => _downloadManager;
+    public PrivacyService PrivacyService => _privacyService;
     public IWebView2EnvironmentService EnvironmentService => _environmentService;
     public double WindowRasterizationScale => _placementHelper.CurrentScale;
 
@@ -388,6 +404,60 @@ public sealed partial class MainWindow : Window
         ViewModel.OpenSettingsDialogRequested += async () => await ShowSettingsDialogAsync();
         ViewModel.FocusAddressBarRequested += FocusAddressBar;
         ViewModel.FocusSearchBarRequested += FocusSearchBar;
+        ViewModel.BookmarksBarPreferenceChanged += () => _ = _settingsStore.SaveAsync(_settings);
+        ViewModel.OpenDevToolsRequested += () =>
+        {
+            if (ViewModel.FocusedTargetTab is { IsBlankStartPage: false } t && _tabHosts.TryGetValue(t.Id, out var h))
+            {
+                h.OpenDevTools();
+            }
+        };
+        ViewModel.ViewPageSourceRequested += async () => await OpenActiveTabSourceAsync();
+        ViewModel.OpenLastDownloadRequested += () =>
+        {
+            if (_lastCompletedDownload is { } dl && !DownloadManagerService.IsPotentiallyExecutable(dl.FilePath))
+            {
+                DownloadManagerService.OpenDownloadedFile(dl);
+            }
+            else
+            {
+                _ = ShowLibraryDialogAsync("downloads");
+            }
+        };
+        ViewModel.ShowLastDownloadInFolderRequested += () =>
+        {
+            if (_lastCompletedDownload is { } dl)
+            {
+                DownloadManagerService.ShowInFolder(dl);
+            }
+        };
+        _downloadManager.DownloadCompleted += OnDownloadCompleted;
+        ViewModel.OpenBlockedPopupOnceRequested += () => DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (!string.IsNullOrWhiteSpace(_lastBlockedPopupUri))
+            {
+                await OpenTargetInBestDispositionAsync(_lastBlockedPopupUri, _lastBlockedPopupPreferWindow);
+            }
+        });
+        ViewModel.AlwaysAllowBlockedPopupsRequested += () => DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (!string.IsNullOrWhiteSpace(_lastBlockedPopupOrigin))
+            {
+                if (_sessionContext.IsPrivateWindow)
+                {
+                    _privateSessionAllowedPopupOrigins.Add(_lastBlockedPopupOrigin);
+                }
+                else
+                {
+                    _permissionStore.SetDecision(_lastBlockedPopupOrigin, PopupPolicy.PermissionKind, "Allow");
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(_lastBlockedPopupUri))
+            {
+                await OpenTargetInBestDispositionAsync(_lastBlockedPopupUri, _lastBlockedPopupPreferWindow);
+            }
+        });
         ViewModel.OpenCommandPaletteRequested += () =>
         {
             CaptureFocusBeforeOverlay();
@@ -489,6 +559,7 @@ public sealed partial class MainWindow : Window
                 UpdateAnimatedOverlay(ReaderOverlay, ViewModel.IsReaderModeOpen, slideOffsetY: 0, MotionSystem.OverlayDurationMs);
                 if (!ViewModel.IsReaderModeOpen)
                 {
+                    CloseReaderWebView();
                     RestoreFocusToActiveTabContent();
                 }
                 break;
@@ -656,6 +727,9 @@ public sealed partial class MainWindow : Window
             case BrowserShortcutCommand.OpenBookmarks:
                 _ = ShowLibraryDialogAsync("bookmarks");
                 break;
+            case BrowserShortcutCommand.ToggleBookmarksBar:
+                ViewModel.ToggleBookmarksBarCommand.Execute(null);
+                break;
             case BrowserShortcutCommand.OpenHistory:
                 _ = ShowLibraryDialogAsync("history");
                 break;
@@ -667,6 +741,12 @@ public sealed partial class MainWindow : Window
                 break;
             case BrowserShortcutCommand.NewPrivateWindow:
                 _openPrivateWindowAction();
+                break;
+            case BrowserShortcutCommand.CloseWindow:
+                Close();
+                break;
+            case BrowserShortcutCommand.GoHome:
+                _ = ViewModel.GoHomeCommand.ExecuteAsync(null);
                 break;
             case BrowserShortcutCommand.ToggleFullScreen:
                 ViewModel.ToggleFullScreenCommand.Execute(null);
@@ -706,6 +786,12 @@ public sealed partial class MainWindow : Window
                 break;
             case BrowserShortcutCommand.ToggleReaderMode:
                 ViewModel.ToggleReaderModeCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.OpenDevTools:
+                ViewModel.OpenDevToolsCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.ViewPageSource:
+                ViewModel.ViewPageSourceCommand.Execute(null);
                 break;
             case BrowserShortcutCommand.OpenSettings:
                 _ = ShowSettingsDialogAsync();
@@ -944,6 +1030,8 @@ public sealed partial class MainWindow : Window
         }
 
         var host = GetOrCreateTabHost(tab);
+        host.InitializeDefaultZoomFactor(_settings.DefaultZoomFactor);
+        tab.ZoomFactor = host.ZoomFactor;
         var restoreScroll = tab.LifecycleState == TabLifecycleState.Discarded ? tab.SavedScrollY : 0;
         tab.LifecycleState = TabLifecycleState.Active;
         ApplySplitLayout();
@@ -963,7 +1051,7 @@ public sealed partial class MainWindow : Window
         bool isPriv = _sessionContext.IsPrivateWindow || tab.IsPrivate;
         var profileName = isPriv
             ? $"Private_{_sessionContext.WindowId:N}"
-            : $"Space_{tab.SpaceId:N}";
+            : "Default";
 
         var host = new WebView2TabHost(
             tab.Id,
@@ -993,15 +1081,13 @@ public sealed partial class MainWindow : Window
             }
         });
         host.NavigationFailed += (h, err) => DispatcherQueue.TryEnqueue(() => ViewModel.ShowNavigationError(tab, err));
-        host.NewWindowRequested += (_, uri) => DispatcherQueue.TryEnqueue(async () =>
+        host.NewWindowRequested += (senderHost, nwArgs) => HandleNewWindowRequested(tab, senderHost, nwArgs);
+        host.WindowCloseRequested += h => DispatcherQueue.TryEnqueue(() =>
         {
-            var created = ViewModel.TabManager.CreateTab(
-                url: uri,
-                title: uri,
-                activate: true,
-                spaceId: tab.SpaceId,
-                isPrivate: isPriv);
-            await NavigateTabAsync(created.Id, uri);
+            if (!_isClosed)
+            {
+                ViewModel.TabManager.CloseTab(h.TabId);
+            }
         });
         host.FullScreenChanged += (_, isFs) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -1043,15 +1129,244 @@ public sealed partial class MainWindow : Window
                 "This page stopped responding",
                 "The page process ended unexpectedly. Reloading will start a clean renderer."));
         });
+        host.ControlRecreated += (_, freshControl) => DispatcherQueue.TryEnqueue(() =>
+        {
+            foreach (var existingCtrl in WebViewContainer.Children.OfType<WebView2>().ToList())
+            {
+                if (!ReferenceEquals(existingCtrl, freshControl) &&
+                    !_tabHosts.Values.Any(v => !ReferenceEquals(v, host) && ReferenceEquals(v.Control, existingCtrl)))
+                {
+                    WebViewContainer.Children.Remove(existingCtrl);
+                }
+            }
+
+            bool isLight = RootGrid.RequestedTheme == ElementTheme.Light ||
+                           (RootGrid.RequestedTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
+            host.SetThemeBackground(isLight);
+            freshControl.Visibility = Visibility.Collapsed;
+            if (!WebViewContainer.Children.Contains(freshControl))
+            {
+                WebViewContainer.Children.Add(freshControl);
+            }
+            ApplySplitLayout();
+        });
 
         var control = host.EnsureControlCreated();
         bool effectiveLight = RootGrid.RequestedTheme == ElementTheme.Light ||
                               (RootGrid.RequestedTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
         host.SetThemeBackground(effectiveLight);
+        var initialZoom = Math.Abs(tab.ZoomFactor - 1.0) > 0.01 ? tab.ZoomFactor : _settings.DefaultZoomFactor;
+        host.InitializeDefaultZoomFactor(initialZoom);
+        tab.ZoomFactor = host.ZoomFactor;
         control.Visibility = Visibility.Collapsed;
         WebViewContainer.Children.Add(control);
         _tabHosts[tab.Id] = host;
         return host;
+    }
+
+    private void HandleNewWindowRequested(
+        BrowserTabModel openerTab,
+        WebView2TabHost openerHost,
+        CoreWebView2NewWindowRequestedEventArgs args)
+    {
+        if (_isClosed || string.IsNullOrWhiteSpace(args.Uri))
+        {
+            args.Handled = true;
+            return;
+        }
+
+        var openerOrigin = PopupPolicy.TryExtractOrigin(openerHost.CurrentUrl)
+            ?? PopupPolicy.TryExtractOrigin(openerTab.Url);
+        string? savedDecision = openerOrigin is null
+            ? null
+            : (_sessionContext.IsPrivateWindow && _privateSessionAllowedPopupOrigins.Contains(openerOrigin)
+                ? "Allow"
+                : _permissionStore.GetDecision(openerOrigin, PopupPolicy.PermissionKind));
+
+        bool hasPopupFeatures = args.WindowFeatures is { } wf &&
+            (wf.HasSize || wf.HasPosition || !wf.ShouldDisplayToolbar || !wf.ShouldDisplayMenuBar);
+
+        _logger.LogInformation("Stage2Trace NewWindow: Uri={Uri}, UserInit={UserInit}, ChildCount={ChildCount}",
+            args.Uri, args.IsUserInitiated, _childPopups.Count);
+
+        var disposition = PopupPolicy.Evaluate(args.IsUserInitiated, hasPopupFeatures, savedDecision);
+        if (disposition == PopupDisposition.OpenPopupWindow && _childPopups.Count >= MaxOpenChildPopups)
+        {
+            disposition = PopupDisposition.BlockUnsolicited;
+        }
+        if (disposition == PopupDisposition.BlockUnsolicited)
+        {
+            args.Handled = true;
+            BlockedPopupsCount++;
+            _lastBlockedPopupUri = args.Uri;
+            _lastBlockedPopupOrigin = openerOrigin;
+            _lastBlockedPopupPreferWindow = hasPopupFeatures;
+            var hostDisplay = openerOrigin ?? "this site";
+            ViewModel.BlockedPopupMessage = $"Blocked pop-up from {hostDisplay} ({args.Uri}).";
+            ViewModel.IsPopupBlockedBannerOpen = true;
+            _logger.LogInformation("Blocked unsolicited popup to {Uri} from {Origin}", args.Uri, hostDisplay);
+            return;
+        }
+
+        _ = CompleteNewWindowRequestAsync(openerTab, openerHost, args, disposition);
+    }
+
+    private async Task CompleteNewWindowRequestAsync(
+        BrowserTabModel openerTab,
+        WebView2TabHost openerHost,
+        CoreWebView2NewWindowRequestedEventArgs args,
+        PopupDisposition disposition)
+    {
+        var deferral = args.GetDeferral();
+        try
+        {
+            if (_isClosed)
+            {
+                args.Handled = true;
+                return;
+            }
+
+            bool isPriv = _sessionContext.IsPrivateWindow || openerTab.IsPrivate;
+            string profileName = isPriv ? $"Private_{_sessionContext.WindowId:N}" : "Default";
+
+            if (disposition == PopupDisposition.OpenPopupWindow)
+            {
+                var popup = new PopupBrowserWindow(
+                    _environmentService,
+                    _faviconCache,
+                    _blockerService,
+                    _privacyService,
+                    _downloadManager,
+                    _settings,
+                    _loggerFactory,
+                    isPriv,
+                    profileName,
+                    _settings.Theme,
+                    args.WindowFeatures,
+                    openInMainTabCallback: url => DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        var promoted = ViewModel.TabManager.CreateTab(
+                            url: url,
+                            title: url,
+                            activate: true,
+                            spaceId: openerTab.SpaceId,
+                            isPrivate: isPriv);
+                        await NavigateTabAsync(promoted.Id, url);
+                    }),
+                    externalProtocolCallback: PromptExternalUriAsync,
+                    nestedNewWindowCallback: (senderPopupHost, nestedArgs) =>
+                        HandleNewWindowRequested(openerTab, senderPopupHost, nestedArgs));
+
+                popup.Closed += (_, _) => _childPopups.Remove(popup);
+                _childPopups.Add(popup);
+
+                var popupCore = await popup.PrepareNewWindowCoreAsync();
+                if (_isClosed || popupCore is null)
+                {
+                    try { popup.Close(); } catch { }
+                    args.Handled = true;
+                    return;
+                }
+
+                TotalPopupsOpenedCount++;
+                args.NewWindow = popupCore;
+                args.Handled = true;
+                return;
+            }
+
+            // Open as a native tab while preserving window.opener & window.close()
+            var childTab = ViewModel.TabManager.CreateTab(
+                url: args.Uri,
+                title: args.Uri,
+                activate: false,
+                spaceId: openerTab.SpaceId,
+                isPrivate: isPriv);
+            childTab.LifecycleState = TabLifecycleState.Active;
+
+            var childHost = GetOrCreateTabHost(childTab);
+            await childHost.EnsureInitializedAsync();
+            if (_isClosed || childHost.Core is null)
+            {
+                ViewModel.TabManager.RemoveTabWithoutRecordingHistory(childTab.Id);
+                args.Handled = true;
+                return;
+            }
+
+            TotalPopupsOpenedCount++;
+            args.NewWindow = childHost.Core;
+            args.Handled = true;
+            ViewModel.TabManager.SelectTab(childTab.Id);
+            ApplySplitLayout();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed completing NewWindowRequested for {Uri}", args.Uri);
+            args.Handled = true;
+        }
+        finally
+        {
+            try { deferral.Complete(); } catch { }
+        }
+    }
+
+    private async Task OpenTargetInBestDispositionAsync(string uri, bool preferTabFallback = false)
+    {
+        _ = preferTabFallback;
+        var activeSpace = ViewModel.TabManager.ActiveSpaceId;
+        var created = ViewModel.TabManager.CreateTab(
+            url: uri,
+            title: uri,
+            activate: true,
+            spaceId: activeSpace,
+            isPrivate: _sessionContext.IsPrivateWindow);
+        await NavigateTabAsync(created.Id, uri);
+    }
+
+    public async Task<BrowserTabModel> ReceiveMovedTabAsync(
+        string url,
+        string title,
+        string? faviconUrl,
+        double zoomFactor,
+        bool isPinned,
+        bool isBlank,
+        bool replaceSingleBlankTab)
+    {
+        BrowserTabModel destTab;
+        if (replaceSingleBlankTab &&
+            ViewModel.TabManager.Tabs.Count == 1 &&
+            ViewModel.TabManager.Tabs[0].IsBlankStartPage &&
+            !isPinned)
+        {
+            destTab = ViewModel.TabManager.Tabs[0];
+            destTab.Url = url;
+            destTab.Title = string.IsNullOrWhiteSpace(title) ? "New Tab" : title;
+            destTab.FaviconUrl = faviconUrl;
+            destTab.ZoomFactor = zoomFactor;
+            ViewModel.TabManager.SelectTab(destTab.Id);
+            ViewModel.Sidebar.RefreshFromManager();
+        }
+        else
+        {
+            destTab = ViewModel.TabManager.CreateTab(
+                url: url,
+                title: title,
+                activate: true,
+                isPinned: isPinned,
+                isPrivate: _sessionContext.IsPrivateWindow);
+            destTab.FaviconUrl = faviconUrl;
+            destTab.ZoomFactor = zoomFactor;
+        }
+
+        if (!isBlank && !string.IsNullOrWhiteSpace(url))
+        {
+            await NavigateTabAsync(destTab.Id, url);
+            if (Math.Abs(zoomFactor - 1.0) > 0.01 && _tabHosts.TryGetValue(destTab.Id, out var h))
+            {
+                await h.SetZoomFactorAsync(zoomFactor);
+            }
+        }
+
+        return destTab;
     }
 
     private void OnTabHostStateChanged(WebView2TabHost host)
@@ -1071,14 +1386,23 @@ public sealed partial class MainWindow : Window
         tab.CanGoBack = host.CanGoBack;
         tab.CanGoForward = host.CanGoForward;
         tab.IsAudioPlaying = host.IsAudioPlaying;
+        tab.IsMuted = host.IsMuted;
+        tab.ZoomFactor = host.ZoomFactor;
 
         if (wasLoading && !host.IsLoading && !tab.IsPrivate && !_sessionContext.IsPrivateWindow && string.IsNullOrEmpty(tab.LastErrorText))
         {
-            _historyStore.RecordVisit(tab.Url, tab.Title);
+            try
+            {
+                _historyStore.RecordVisit(tab.Url, tab.Title);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed persisting history visit for {Url}", tab.Url);
+            }
             _sessionContext.SessionPersistence?.ScheduleSave();
         }
 
-        ViewModel.Sidebar.RefreshFromManager();
+        ViewModel.Sidebar.UpdateTabPropertiesInPlace(tab.Id);
 
         if (ViewModel.FocusedTargetTab?.Id == tab.Id)
         {
@@ -1356,25 +1680,73 @@ public sealed partial class MainWindow : Window
 
     private async Task RenderCurrentReaderArticleAsync()
     {
-        if (_currentReaderArticle is null) return;
+        if (_currentReaderArticle is null || _isClosed || !ViewModel.IsReaderModeOpen) return;
 
-        if (_readerWebView is null)
+        await _readerInitLock.WaitAsync();
+        try
         {
-            _readerWebView = new WebView2
+            if (_isClosed || !ViewModel.IsReaderModeOpen || _currentReaderArticle is null)
             {
-                DefaultBackgroundColor = ColorHelper.FromArgb(255, 18, 20, 24)
-            };
-            ReaderWebViewSlot.Children.Add(_readerWebView);
-            var env = await _environmentService.GetOrCreateEnvironmentAsync();
-            await _readerWebView.EnsureCoreWebView2Async(env);
-            _readerWebView.CoreWebView2.Settings.IsScriptEnabled = false;
-        }
+                return;
+            }
 
-        var html = ReaderHtmlBuilder.BuildReaderHtml(
-            _currentReaderArticle,
-            ViewModel.ReaderFontSize,
-            ViewModel.IsReaderDarkTheme);
-        _readerWebView.NavigateToString(html);
+            if (_readerWebView is null)
+            {
+                var reader = new WebView2
+                {
+                    DefaultBackgroundColor = ColorHelper.FromArgb(255, 18, 20, 24)
+                };
+                ReaderWebViewSlot.Children.Add(reader);
+                try
+                {
+                    var env = await _environmentService.GetOrCreateEnvironmentAsync();
+                    if (_isClosed || !ViewModel.IsReaderModeOpen)
+                    {
+                        ReaderWebViewSlot.Children.Remove(reader);
+                        reader.Close();
+                        return;
+                    }
+                    await reader.EnsureCoreWebView2Async(env);
+                    if (_isClosed || !ViewModel.IsReaderModeOpen)
+                    {
+                        ReaderWebViewSlot.Children.Remove(reader);
+                        reader.Close();
+                        return;
+                    }
+                    reader.CoreWebView2.Settings.IsScriptEnabled = false;
+                    _readerWebView = reader;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Reader Mode WebView2 initialization failed");
+                    ReaderWebViewSlot.Children.Remove(reader);
+                    try { reader.Close(); } catch { }
+                    ViewModel.IsReaderModeOpen = false;
+                    return;
+                }
+            }
+
+            var html = ReaderHtmlBuilder.BuildReaderHtml(
+                _currentReaderArticle,
+                ViewModel.ReaderFontSize,
+                ViewModel.IsReaderDarkTheme);
+            _readerWebView?.NavigateToString(html);
+        }
+        finally
+        {
+            _readerInitLock.Release();
+        }
+    }
+
+    private void CloseReaderWebView()
+    {
+        if (_readerWebView is not null)
+        {
+            ReaderWebViewSlot.Children.Remove(_readerWebView);
+            try { _readerWebView.Close(); } catch { }
+            _readerWebView = null;
+        }
+        _currentReaderArticle = null;
     }
 
     private void DisposeTabHost(Guid tabId)
@@ -1448,7 +1820,7 @@ public sealed partial class MainWindow : Window
         args.Cancel = true;
         _privateCleanupCompleted = true;
         _isClosed = true;
-        _downloadManager.CancelInProgressDownloads();
+        _downloadManager.CancelInProgressDownloads(privateOnly: true);
 
         try
         {
@@ -1471,10 +1843,30 @@ public sealed partial class MainWindow : Window
         _placementDebouncer.Dispose();
         SaveCurrentWindowPlacement();
         _placementHelper.Dispose();
+
+        if (AppWindow is { } appWin)
+        {
+            appWin.Changed -= OnAppWindowChanged;
+            appWin.Closing -= OnAppWindowClosing;
+        }
+
+        ViewModel.PropertyChanged -= OnViewModelOverlayPropertyChanged;
+        _downloadManager.DownloadCompleted -= OnDownloadCompleted;
+        if (!_sessionContext.IsPrivateWindow && _openWindowCountProvider() <= 1)
+        {
+            _downloadManager.CancelInProgressDownloads(privateOnly: false);
+        }
+        ViewModel.Sidebar.Dispose();
         _sessionContext.SessionPersistence?.SaveNow();
         _sessionContext.SessionPersistence?.Dispose();
         _lifecycleCoordinator.Dispose();
-        _readerWebView?.Close();
+        CloseReaderWebView();
+
+        foreach (var popup in _childPopups.ToList())
+        {
+            try { popup.Close(); } catch { }
+        }
+        _childPopups.Clear();
 
         foreach (var host in _tabHosts.Values)
         {
@@ -1545,6 +1937,76 @@ public sealed partial class MainWindow : Window
         await ShowModalDialogAsync(dialog);
     }
 
+    private void OnDownloadCompleted(DownloadItemViewModel item)
+    {
+        if (_isClosed || (item.IsPrivate && !_sessionContext.IsPrivateWindow))
+        {
+            return;
+        }
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_isClosed) return;
+            _lastCompletedDownload = item;
+            ViewModel.DownloadToastMessage = $"{item.FileName} saved cleanly.";
+            ViewModel.IsDownloadToastOpen = true;
+        });
+    }
+
+    private async Task OpenActiveTabSourceAsync()
+    {
+        var tab = ViewModel.FocusedTargetTab;
+        if (tab is null || tab.IsBlankStartPage) return;
+
+        var rawUrl = _tabHosts.TryGetValue(tab.Id, out var host) && !string.IsNullOrWhiteSpace(host.CurrentUrl)
+            ? host.CurrentUrl
+            : tab.Url;
+        if (string.IsNullOrWhiteSpace(rawUrl) || rawUrl.StartsWith("view-source:", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        if (Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" or "file")
+        {
+            var srcUrl = "view-source:" + uri.AbsoluteUri;
+            var srcTab = ViewModel.TabManager.CreateTab(
+                url: srcUrl,
+                title: $"Source · {uri.Host}",
+                activate: false,
+                spaceId: tab.SpaceId,
+                isPrivate: _sessionContext.IsPrivateWindow);
+            var navTask = NavigateTabAsync(srcTab.Id, srcUrl);
+            ViewModel.TabManager.SelectTab(srcTab.Id);
+            await navTask;
+        }
+    }
+
+    private async void BookmarkBarItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string url } && !string.IsNullOrWhiteSpace(url))
+        {
+            await ViewModel.SubmitAddressAsync(url);
+        }
+    }
+
+    private async void BackgroundLink_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string url } && !string.IsNullOrWhiteSpace(url))
+        {
+            var pt = e.GetCurrentPoint(null);
+            if (pt.Properties.IsMiddleButtonPressed)
+            {
+                e.Handled = true;
+                var bgTab = ViewModel.TabManager.CreateTab(
+                    url: url,
+                    title: url,
+                    activate: false,
+                    isPrivate: _sessionContext.IsPrivateWindow);
+                await NavigateTabAsync(bgTab.Id, url);
+            }
+        }
+    }
+
     private async Task ShowLibraryDialogAsync(string section)
     {
         var dialog = new LibraryDialog(
@@ -1556,9 +2018,22 @@ public sealed partial class MainWindow : Window
                 var created = ViewModel.TabManager.CreateTab(url: url, title: url, activate: true, isPrivate: _sessionContext.IsPrivateWindow);
                 await NavigateTabAsync(created.Id, url);
             },
-            section);
+            section,
+            _sessionContext.IsPrivateWindow,
+            retryDownloadCallback: async url =>
+            {
+                var target = ViewModel.FocusedTargetTab ?? ViewModel.TabManager.CreateTab(url: url, title: url, activate: true, isPrivate: _sessionContext.IsPrivateWindow);
+                await NavigateTabAsync(target.Id, url);
+            },
+            onBookmarksChangedCallback: () =>
+            {
+                ViewModel.RefreshBookmarksBar();
+                ViewModel.RefreshQuickPins();
+            },
+            ownerHwnd: WinRT.Interop.WindowNative.GetWindowHandle(this));
         await ShowModalDialogAsync(dialog);
         ViewModel.RefreshQuickPins();
+        ViewModel.RefreshBookmarksBar();
     }
 
     private async Task ShowPrivacyDialogAsync(bool focusClearData = false)
@@ -1594,20 +2069,17 @@ public sealed partial class MainWindow : Window
         {
             await _settingsStore.SaveAsync(_settings);
             ApplyTheme(_settings.Theme);
+            ViewModel.ShowBookmarksBar = _settings.ShowBookmarksBar;
+            if (ViewModel.ShowBookmarksBar) ViewModel.RefreshBookmarksBar();
             _lifecycleCoordinator.SyncTimerState();
             ViewModel.RefreshShortcutHints();
         }
     }
 
-    private static readonly HashSet<string> BlockedExternalSchemes = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "file", "ms-msdt", "search-ms", "shell", "smb", "jnlp", "hta", "javascript", "vbscript", "data"
-    };
-
     private async Task PromptExternalUriAsync(string externalUri)
     {
         if (_isClosed || Content?.XamlRoot is null || !Uri.TryCreate(externalUri, UriKind.Absolute, out var uri)) return;
-        if (BlockedExternalSchemes.Contains(uri.Scheme))
+        if (SecurityNavigationPolicy.IsBlockedExternalScheme(uri.Scheme))
         {
             _logger.LogWarning("Blocked potentially unsafe external scheme launch attempt: {Scheme}", uri.Scheme);
             return;

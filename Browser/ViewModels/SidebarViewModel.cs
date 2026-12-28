@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Linq;
 using System.Threading.Tasks;
 using Browser.Core.Core;
@@ -17,14 +18,19 @@ using Microsoft.UI.Xaml.Media;
 
 namespace Browser.ViewModels;
 
-public sealed partial class SidebarViewModel : ObservableObject
+public sealed partial class SidebarViewModel : ObservableObject, IDisposable
 {
     private readonly ITabManager _tabManager;
     private readonly WorkspaceManager _workspaceManager;
     private readonly BrowserSettings _settings;
     private readonly FaviconCacheService _faviconCache;
     private readonly DownloadManagerService _downloadManager;
+    private readonly bool _isPrivateWindow;
+    private readonly Guid _windowId;
+    private readonly WindowCoordinationCallbacks? _coordinator;
     private readonly Dictionary<Guid, ImageSource> _tabFavicons = new();
+    private readonly List<DownloadItemViewModel> _hookedDownloads = [];
+    private bool _disposed;
 
     public ObservableCollection<TabItemViewModel> PinnedTabs { get; } = [];
     public ObservableCollection<object> RegularRows { get; } = [];
@@ -72,36 +78,66 @@ public sealed partial class SidebarViewModel : ObservableObject
         WorkspaceManager workspaceManager,
         BrowserSettings settings,
         FaviconCacheService faviconCache,
-        DownloadManagerService downloadManager)
+        DownloadManagerService downloadManager,
+        bool isPrivateWindow = false,
+        Guid windowId = default,
+        WindowCoordinationCallbacks? coordinator = null)
     {
         _tabManager = tabManager;
         _workspaceManager = workspaceManager;
         _settings = settings;
         _faviconCache = faviconCache;
         _downloadManager = downloadManager;
+        _isPrivateWindow = isPrivateWindow;
+        _windowId = windowId;
+        _coordinator = coordinator;
         IsExpanded = settings.IsSidebarExpanded;
 
-        _tabManager.TabsChanged += RefreshFromManager;
-        _tabManager.ActiveTabChanged += _ => RefreshFromManager();
-        _tabManager.TabClosing += tab => _tabFavicons.Remove(tab.Id);
-        _workspaceManager.SpacesChanged += RefreshSpaces;
-        _workspaceManager.ActiveSpaceChanged += _ => RefreshSpaces();
+        _tabManager.TabsChanged += OnTabManagerTabsChanged;
+        _tabManager.ActiveTabChanged += OnTabManagerActiveTabChanged;
+        _tabManager.TabClosing += OnTabManagerTabClosing;
+        _workspaceManager.SpacesChanged += OnWorkspaceSpacesChanged;
+        _workspaceManager.ActiveSpaceChanged += OnWorkspaceActiveSpaceChanged;
         _downloadManager.Downloads.CollectionChanged += OnDownloadsCollectionChanged;
         _downloadManager.DownloadStarted += HookDownloadItem;
     }
 
+    private void OnTabManagerTabsChanged() => RefreshFromManager();
+    private void OnTabManagerActiveTabChanged(BrowserTabModel? _) => RefreshFromManager();
+    private void OnTabManagerTabClosing(BrowserTabModel tab) => _tabFavicons.Remove(tab.Id);
+    private void OnWorkspaceSpacesChanged() => RefreshSpaces();
+    private void OnWorkspaceActiveSpaceChanged(SpaceModel _) => RefreshSpaces();
+
     private void OnDownloadsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
-        => RefreshDownloadIndicator();
+    {
+        if (!_disposed)
+        {
+            RefreshDownloadIndicator();
+        }
+    }
 
     private void HookDownloadItem(DownloadItemViewModel item)
     {
-        item.PropertyChanged += (_, _) => RefreshDownloadIndicator();
+        if (_disposed) return;
+        if (item.IsPrivate && !_isPrivateWindow) return;
+
+        item.PropertyChanged += OnDownloadItemPropertyChanged;
+        _hookedDownloads.Add(item);
         RefreshDownloadIndicator();
+    }
+
+    private void OnDownloadItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!_disposed)
+        {
+            RefreshDownloadIndicator();
+        }
     }
 
     public void RefreshDownloadIndicator()
     {
-        var active = _downloadManager.Downloads.FirstOrDefault(d => d.IsInProgress);
+        var active = _downloadManager.Downloads
+            .FirstOrDefault(d => d.IsInProgress && (!d.IsPrivate || _isPrivateWindow));
         if (active is null)
         {
             HasActiveDownload = false;
@@ -114,6 +150,26 @@ public sealed partial class SidebarViewModel : ObservableObject
             ActiveDownloadLabel = $"{active.FileName} · {active.ProgressPercent:F0}%";
             ActiveDownloadPercent = active.ProgressPercent;
         }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        _tabManager.TabsChanged -= OnTabManagerTabsChanged;
+        _tabManager.ActiveTabChanged -= OnTabManagerActiveTabChanged;
+        _tabManager.TabClosing -= OnTabManagerTabClosing;
+        _workspaceManager.SpacesChanged -= OnWorkspaceSpacesChanged;
+        _workspaceManager.ActiveSpaceChanged -= OnWorkspaceActiveSpaceChanged;
+        _downloadManager.Downloads.CollectionChanged -= OnDownloadsCollectionChanged;
+        _downloadManager.DownloadStarted -= HookDownloadItem;
+
+        foreach (var item in _hookedDownloads)
+        {
+            item.PropertyChanged -= OnDownloadItemPropertyChanged;
+        }
+        _hookedDownloads.Clear();
     }
 
     [RelayCommand]
@@ -158,6 +214,10 @@ public sealed partial class SidebarViewModel : ObservableObject
     public void RequestSuspendTab(Guid tabId) => SuspendTabRequested?.Invoke(tabId);
     public void RequestDiscardTab(Guid tabId) => DiscardTabRequested?.Invoke(tabId);
     public void RequestOpenInSplitView(Guid tabId) => OpenInSplitViewRequested?.Invoke(tabId);
+    public IReadOnlyList<WindowTargetInfo> GetTransferTargets()
+        => _coordinator?.GetTransferTargets(_windowId, _isPrivateWindow) ?? [];
+    public Task MoveTabToWindowAsync(Guid tabId, Guid? targetWindowId)
+        => _coordinator?.MoveTabToWindowAsync(_windowId, tabId, targetWindowId) ?? Task.CompletedTask;
 
     public void ToggleGroupCollapsed(Guid groupId) => _tabManager.ToggleGroupCollapsed(groupId);
     public void RenameGroup(Guid groupId, string title) => _tabManager.RenameGroup(groupId, title);
@@ -289,6 +349,22 @@ public sealed partial class SidebarViewModel : ObservableObject
         CanReopenClosedTab = _tabManager.CanReopenClosedTab;
         TabCount = spaceTabs.Count;
         OnPropertyChanged(nameof(ActiveSpaceGroups));
+    }
+
+    public void UpdateTabPropertiesInPlace(Guid tabId)
+    {
+        var vm = PinnedTabs.FirstOrDefault(t => t.Id == tabId)
+                 ?? RegularRows.OfType<TabItemViewModel>().FirstOrDefault(t => t.Id == tabId);
+        if (vm is null)
+        {
+            RefreshFromManager();
+            return;
+        }
+
+        var group = vm.Model.GroupId is { } gid
+            ? _tabManager.GetGroupsForSpace(_tabManager.ActiveSpaceId).FirstOrDefault(g => g.Id == gid)
+            : null;
+        vm.SyncFromModel(group, _tabManager.ActiveTab?.Id == tabId);
     }
 
     private void SyncPinned(

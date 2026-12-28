@@ -9,14 +9,16 @@
     PrimaryButtonText="Close"
     DefaultButton="Primary">
 
-    <Grid HorizontalAlignment="Stretch" Height="420" RowSpacing="10">
+    <Grid HorizontalAlignment="Stretch" MinWidth="540" Height="480" RowSpacing="8">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <!-- Section Switcher + Clear Action -->
+        <!-- Section Switcher + Primary Clear -->
         <Grid Grid.Row="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
@@ -32,45 +34,134 @@
             <Button x:Name="ClearSectionBtn" Grid.Column="1" Content="Clear" Click="ClearSectionBtn_Click" />
         </Grid>
 
+        <!-- Contextual Action Strip per Section -->
+        <StackPanel Grid.Row="1" Spacing="6">
+            <!-- Bookmarks Actions -->
+            <Grid x:Name="BookmarksToolsBar" Visibility="Collapsed" ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox
+                    x:Name="BookmarkFolderCombo"
+                    HorizontalAlignment="Stretch"
+                    SelectionChanged="BookmarkFolderCombo_SelectionChanged" />
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                    <Button Content="+ Add" Padding="8,4" FontSize="11.5" Click="AddBookmarkBtn_Click" />
+                    <Button Content="+ Folder" Padding="8,4" FontSize="11.5" Click="NewFolderBtn_Click" />
+                    <Button Content="Import" Padding="8,4" FontSize="11.5" Click="ImportHtmlBtn_Click" />
+                    <Button Content="Export" Padding="8,4" FontSize="11.5" Click="ExportHtmlBtn_Click" />
+                    <Button Content="Dedup" Padding="8,4" FontSize="11.5" Click="DedupBookmarksBtn_Click" />
+                </StackPanel>
+            </Grid>
+
+            <!-- History Period Actions -->
+            <Grid x:Name="HistoryToolsBar" Visibility="Collapsed" ColumnSpacing="6">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="HistoryRangeCombo" HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="Last hour" Tag="1h" IsSelected="True" />
+                    <ComboBoxItem Content="Last 24 hours" Tag="24h" />
+                    <ComboBoxItem Content="Last 7 days" Tag="7d" />
+                    <ComboBoxItem Content="Last 4 weeks" Tag="4w" />
+                    <ComboBoxItem Content="All time" Tag="all" />
+                </ComboBox>
+                <Button Grid.Column="1" Content="Clear Range" Click="ClearHistoryRangeBtn_Click" />
+            </Grid>
+
+            <!-- Inline Bookmark Editor / New Folder / Executable Warning (avoids nested ContentDialog crash) -->
+            <Border
+                x:Name="InlineEditorPanel"
+                Visibility="Collapsed"
+                Padding="10"
+                CornerRadius="6"
+                Background="{ThemeResource SurfaceElevatedBrush}"
+                BorderBrush="{ThemeResource HairlineBorderBrush}"
+                BorderThickness="1">
+                <StackPanel Spacing="6">
+                    <TextBlock x:Name="InlineEditorHeader" FontSize="12" FontWeight="SemiBold" />
+                    <TextBox x:Name="EditorTitleBox" PlaceholderText="Title" />
+                    <TextBox x:Name="EditorUrlBox" PlaceholderText="https://example.com" />
+                    <TextBox x:Name="EditorFolderBox" PlaceholderText="Folder path (e.g. Bookmarks Bar or Work/Specs)" />
+                    <CheckBox x:Name="EditorBarCheck" Content="Show on Bookmarks Bar" />
+                    <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                        <Button Content="Cancel" Click="InlineEditorCancel_Click" />
+                        <Button Content="Save" Style="{StaticResource AccentButtonStyle}" Click="InlineEditorSave_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <InfoBar
+                x:Name="StatusInfoBar"
+                IsOpen="False"
+                Severity="Informational" />
+
+            <InfoBar
+                x:Name="ExecWarningBar"
+                IsOpen="False"
+                Severity="Warning"
+                Title="Executable download warning">
+                <InfoBar.ActionButton>
+                    <Button Content="Open Anyway" Click="ConfirmOpenExecutable_Click" />
+                </InfoBar.ActionButton>
+            </InfoBar>
+        </StackPanel>
+
         <TextBox
             x:Name="SearchBox"
-            Grid.Row="1"
+            Grid.Row="2"
             PlaceholderText="Filter bookmarks or history..."
             TextChanged="SearchBox_TextChanged" />
 
         <ListView
             x:Name="ItemsList"
-            Grid.Row="2"
+            Grid.Row="4"
             SelectionMode="None"
             IsItemClickEnabled="True"
             ItemClick="ItemsList_ItemClick">
             <ListView.ItemTemplate>
                 <DataTemplate>
-                    <Grid Padding="6,6">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Grid.Column="0" Spacing="2">
-                            <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
-                            <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <Button
-                                Content="Folder"
-                                Padding="8,4"
-                                FontSize="11"
-                                Visibility="{Binding HasFolderAction}"
-                                Click="SecondaryAction_Click"
-                                Tag="{Binding}" />
-                            <Button
-                                Content="Remove"
-                                Padding="8,4"
-                                FontSize="11"
-                                Visibility="{Binding CanDelete}"
-                                Click="DeleteItem_Click"
-                                Tag="{Binding}" />
-                        </StackPanel>
+                    <Grid Padding="4,5">
+                        <!-- Date Group Header Row -->
+                        <TextBlock
+                            Text="{Binding HeaderText}"
+                            FontSize="11.5"
+                            FontWeight="SemiBold"
+                            Foreground="{ThemeResource AccentBrush}"
+                            Visibility="{Binding HeaderVisibility}"
+                            Margin="2,6,0,2" />
+
+                        <!-- Standard Library Row -->
+                        <Grid Visibility="{Binding RowVisibility}" ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Spacing="2">
+                                <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                <ProgressBar
+                                    Minimum="0"
+                                    Maximum="100"
+                                    Value="{Binding Download.ProgressPercent}"
+                                    Height="3"
+                                    Visibility="{Binding DownloadProgressVisibility}" />
+                            </StackPanel>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button Content="Edit" Padding="8,4" FontSize="11" Visibility="{Binding EditVisibility}" Click="EditBookmark_Click" Tag="{Binding}" />
+                                <Button Content="Pause" Padding="8,4" FontSize="11" Visibility="{Binding PauseVisibility}" Click="PauseDownload_Click" Tag="{Binding}" />
+                                <Button Content="Resume" Padding="8,4" FontSize="11" Visibility="{Binding ResumeVisibility}" Click="ResumeDownload_Click" Tag="{Binding}" />
+                                <Button Content="Cancel" Padding="8,4" FontSize="11" Visibility="{Binding CancelVisibility}" Click="CancelDownload_Click" Tag="{Binding}" />
+                                <Button Content="Retry" Padding="8,4" FontSize="11" Visibility="{Binding RetryVisibility}" Click="RetryDownload_Click" Tag="{Binding}" />
+                                <Button Content="Open" Padding="8,4" FontSize="11" Visibility="{Binding OpenDownloadVisibility}" Click="OpenDownload_Click" Tag="{Binding}" />
+                                <Button Content="Folder" Padding="8,4" FontSize="11" Visibility="{Binding FolderVisibility}" Click="SecondaryAction_Click" Tag="{Binding}" />
+                                <Button Content="Remove" Padding="8,4" FontSize="11" Visibility="{Binding DeleteVisibility}" Click="DeleteItem_Click" Tag="{Binding}" />
+                            </StackPanel>
+                        </Grid>
                     </Grid>
                 </DataTemplate>
             </ListView.ItemTemplate>
@@ -78,7 +169,7 @@
 
         <TextBlock
             x:Name="EmptyStateText"
-            Grid.Row="2"
+            Grid.Row="4"
             HorizontalAlignment="Center"
             VerticalAlignment="Center"
             FontSize="12.5"

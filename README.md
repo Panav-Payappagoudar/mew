@@ -59,6 +59,17 @@ dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained tru
 .\installer\Build-Msix.ps1
 ```
 
+## Development Roadmap
+
+| Stage | Scope | Status |
+|---|---|---|
+| Stage 1 | Architecture validation, SQLite migrations & crash/leak stability | Completed |
+| Stage 2 | OAuth popups, `window.opener`, multi-window auth, cross-window tabs | Completed |
+| Stage 3 | Session restore, closed tabs across restarts, bookmarks, history, downloads | Completed |
+| Stage 4 | TLS certificate inspection, site permissions, cookies, private isolation | Completed |
+| Stage 5 | Password Manager & Credential Vault ([Security Design](docs/PASSWORD_SECURITY_DESIGN.md)) | **Deferred** |
+| Stage 6 | Daily-driver polish: Chromium UX/shortcuts, DevTools, multi-window sessions & regression | Completed |
+
 ## GitHub Releases
 
 Pushing a version tag (e.g., `git tag v1.2.0 && git push origin v1.2.0`) or triggering the `Release Mew Browser` GitHub Actions workflow builds and attaches `MewBrowserSetup-Standalone-win-x64.exe` (recommended), `MewBrowserSetup-win-x64.exe`, and `MewBrowser-win-x64.msix` directly to GitHub Releases.
@@ -74,11 +85,12 @@ Pushing a version tag (e.g., `git tag v1.2.0 && git push origin v1.2.0`) or trig
 | `Ctrl+L` / `Alt+D` | Focus Address Bar |
 | `Ctrl+K` / `Ctrl+E` | Focus Address Bar Search (`? `) |
 | `Ctrl+Shift+P` *(configurable)* | Open Command Palette |
-| `Ctrl+N` / `Ctrl+Shift+N` | New Window / New Private Window |
+| `Ctrl+N` / `Ctrl+Shift+N` / `Ctrl+Shift+W` | New Window / New Private Window / Close Window |
 | `Ctrl+R` / `F5` · `Ctrl+Shift+R` / `Ctrl+F5` | Reload / Hard Reload |
-| `Alt+Left` / `Alt+Right` | Back / Forward |
+| `Alt+Left` / `Alt+Right` / `Alt+Home` | Back / Forward / Go Home |
+| `F12` / `Ctrl+Shift+I` · `Ctrl+U` | Developer Tools / View Page Source |
 | `Ctrl+F` (`F3` / `Shift+F3`) | Find in Page / Next / Previous |
-| `Ctrl+D` / `Ctrl+Shift+O` | Bookmark Page / Open Bookmarks |
+| `Ctrl+D` / `Ctrl+Shift+O` / `Ctrl+Shift+B` | Bookmark Page / Open Bookmarks / Toggle Bookmarks Bar |
 | `Ctrl+H` / `Ctrl+J` | History / Downloads |
 | `Ctrl+P` / `Ctrl+S` / `Ctrl+O` | Print / Save Page As / Open Local File |
 | `Ctrl+Shift+Delete` | Privacy & Clear Browsing Data |

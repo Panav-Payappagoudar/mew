@@ -1,0 +1,137 @@
+<Window
+    x:Class="Browser.Views.PopupBrowserWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Title="Mew Popup">
+
+    <Grid x:Name="RootGrid" Background="{ThemeResource ShellBackgroundBrush}" PreviewKeyDown="RootGrid_PreviewKeyDown">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="38" />
+            <RowDefinition Height="2" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Compact Popup Title & Origin Bar -->
+        <Grid
+            x:Name="HeaderGrid"
+            Grid.Row="0"
+            Background="{ThemeResource SidebarBackgroundBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="136" />
+            </Grid.ColumnDefinitions>
+
+            <Border x:Name="DragRegion" Grid.ColumnSpan="4" Background="Transparent" />
+
+            <StackPanel
+                Grid.Column="0"
+                Orientation="Horizontal"
+                Spacing="2"
+                Margin="6,0,4,0"
+                VerticalAlignment="Center">
+                <Button
+                    x:Name="BackBtn"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    Click="BackBtn_Click"
+                    IsEnabled="False"
+                    ToolTipService.ToolTip="Back (Alt+Left)"
+                    AutomationProperties.Name="Popup Back">
+                    <FontIcon Glyph="&#xE72B;" FontSize="12" />
+                </Button>
+                <Button
+                    x:Name="ForwardBtn"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    Click="ForwardBtn_Click"
+                    IsEnabled="False"
+                    ToolTipService.ToolTip="Forward (Alt+Right)"
+                    AutomationProperties.Name="Popup Forward">
+                    <FontIcon Glyph="&#xE72A;" FontSize="12" />
+                </Button>
+                <Button
+                    x:Name="ReloadBtn"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    Click="ReloadBtn_Click"
+                    ToolTipService.ToolTip="Reload (Ctrl+R)"
+                    AutomationProperties.Name="Popup Reload">
+                    <FontIcon x:Name="ReloadIcon" Glyph="&#xE72C;" FontSize="12" />
+                </Button>
+            </StackPanel>
+
+            <Border
+                Grid.Column="1"
+                Height="26"
+                CornerRadius="6"
+                Margin="2,0"
+                Padding="8,0"
+                Background="{ThemeResource AddressBarBackgroundBrush}"
+                BorderBrush="{ThemeResource HairlineBorderBrush}"
+                BorderThickness="1"
+                VerticalAlignment="Center">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border
+                        x:Name="PrivateBadge"
+                        Grid.Column="0"
+                        Margin="0,0,6,0"
+                        Padding="5,1"
+                        CornerRadius="4"
+                        Background="{ThemeResource AccentSubtleBrush}"
+                        Visibility="Collapsed"
+                        VerticalAlignment="Center">
+                        <TextBlock Text="Private" FontSize="10" FontWeight="SemiBold" Foreground="{ThemeResource AccentBrush}" />
+                    </Border>
+
+                    <FontIcon
+                        x:Name="SecurityIcon"
+                        Grid.Column="1"
+                        Glyph="&#xE72E;"
+                        FontSize="11"
+                        Margin="0,0,6,0"
+                        Foreground="{ThemeResource TextSecondaryBrush}"
+                        VerticalAlignment="Center" />
+
+                    <TextBlock
+                        x:Name="OriginText"
+                        Grid.Column="2"
+                        Text="Loading..."
+                        FontSize="12"
+                        Foreground="{ThemeResource TextSecondaryBrush}"
+                        TextTrimming="CharacterEllipsis"
+                        VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+
+            <Button
+                x:Name="OpenInTabBtn"
+                Grid.Column="2"
+                Style="{StaticResource ToolbarIconButtonStyle}"
+                Margin="2,0,4,0"
+                Click="OpenInTabBtn_Click"
+                ToolTipService.ToolTip="Open in Browser Tab"
+                AutomationProperties.Name="Open in Browser Tab">
+                <FontIcon Glyph="&#xE8A7;" FontSize="12" />
+            </Button>
+        </Grid>
+
+        <ProgressBar
+            x:Name="LoadingBar"
+            Grid.Row="1"
+            Height="2"
+            IsIndeterminate="True"
+            Background="Transparent"
+            Foreground="{ThemeResource AccentBrush}"
+            Visibility="Collapsed" />
+
+        <Grid x:Name="ContentHost" Grid.Row="2" />
+    </Grid>
+</Window>

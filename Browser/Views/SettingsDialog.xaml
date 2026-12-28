@@ -22,6 +22,15 @@
                         <ComboBoxItem Content="Use System Theme" Tag="System" />
                     </ComboBox>
                     <ToggleSwitch x:Name="SidebarExpandedToggle" Header="Expanded Sidebar by Default" />
+                    <ToggleSwitch x:Name="ShowBookmarksBarToggle" Header="Show Bookmarks Toolbar (Ctrl+Shift+B)" />
+                    <ComboBox x:Name="DefaultZoomCombo" Header="Default Page Zoom" HorizontalAlignment="Stretch">
+                        <ComboBoxItem Content="80%" Tag="0.8" />
+                        <ComboBoxItem Content="90%" Tag="0.9" />
+                        <ComboBoxItem Content="100% (Default)" Tag="1.0" />
+                        <ComboBoxItem Content="110%" Tag="1.1" />
+                        <ComboBoxItem Content="125%" Tag="1.25" />
+                        <ComboBoxItem Content="150%" Tag="1.5" />
+                    </ComboBox>
                 </StackPanel>
             </Border>
 
@@ -31,6 +40,7 @@
                     <TextBlock Text="Search, Navigation &amp; Shortcuts" FontSize="13" FontWeight="SemiBold" />
                     <ComboBox x:Name="SearchEngineCombo" Header="Default Search Engine" HorizontalAlignment="Stretch" SelectionChanged="SearchEngineCombo_SelectionChanged" />
                     <TextBox x:Name="CustomSearchTemplateBox" Header="Custom Search URL ({query} placeholder)" PlaceholderText="https://example.com/search?q={query}" Visibility="Collapsed" />
+                    <TextBox x:Name="HomepageUrlBox" Header="Homepage (Alt+Home)" PlaceholderText="mew://newtab or https://..." />
                     <ToggleSwitch x:Name="HttpsUpgradeToggle" Header="Automatic HTTPS Upgrade for Typed Domains" />
                     <ComboBox x:Name="CommandPaletteShortcutCombo" Header="Command Palette Shortcut (Ctrl+K reserved for Address Search)" HorizontalAlignment="Stretch" />
                 </StackPanel>
@@ -54,18 +64,21 @@
                     <ToggleSwitch x:Name="PasswordAutosaveToggle" Header="WebView2 Platform Password Autosave" />
                     <ToggleSwitch x:Name="GeneralAutofillToggle" Header="General Form Autofill" />
                     <TextBox x:Name="DownloadFolderBox" Header="Download Folder (leave blank for Windows Downloads)" PlaceholderText="Default Windows Downloads folder" />
+                    <Button x:Name="BrowseDownloadFolderBtn" Content="Browse Download Folder..." Click="BrowseDownloadFolderBtn_Click" />
                 </StackPanel>
             </Border>
 
-            <!-- Updates -->
+            <!-- Updates & Windows Integration -->
             <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
                 <StackPanel Spacing="8">
-                    <TextBlock Text="Updates &amp; About Mew" FontSize="13" FontWeight="SemiBold" />
+                    <TextBlock Text="Windows Default, Updates &amp; Reset" FontSize="13" FontWeight="SemiBold" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="SetDefaultBrowserBtn" Content="Default Apps Settings..." Click="SetDefaultBrowserBtn_Click" />
                         <Button x:Name="CheckUpdatesBtn" Content="Check for Updates" Click="CheckUpdatesBtn_Click" />
                         <Button x:Name="OpenReleasePageBtn" Content="Open Download Page" Visibility="Collapsed" Click="OpenReleasePageBtn_Click" />
+                        <Button x:Name="ResetSettingsBtn" Content="Reset Defaults" Click="ResetSettingsBtn_Click" />
                     </StackPanel>
-                    <TextBlock x:Name="UpdateResultText" Text="Version 1.2.0" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="UpdateResultText" Text="Mew Browser" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
         </StackPanel>

@@ -1,21 +1,32 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using Microsoft.Data.Sqlite;
 
 namespace Browser.Core.Storage;
 
+public sealed record DatabaseMigration(
+    int TargetVersion,
+    string Description,
+    Action<SqliteConnection, SqliteTransaction> Apply);
+
 public sealed class SqliteDatabase
 {
+    public const int BaselineSchemaVersion = 1;
+
     private readonly string _databasePath;
     private readonly string _connectionString;
+    private readonly IReadOnlyList<DatabaseMigration> _migrations;
     private bool _initialized;
     private readonly object _initLock = new();
 
     public bool WasDatabaseRecovered { get; private set; }
+    public int SchemaVersion { get; private set; }
 
-    public SqliteDatabase(string databasePath)
+    public SqliteDatabase(string databasePath, IReadOnlyList<DatabaseMigration>? migrations = null)
     {
         _databasePath = databasePath;
+        _migrations = migrations ?? [];
         var builder = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
@@ -188,6 +199,97 @@ public sealed class SqliteDatabase
                     PRIMARY KEY (origin, permission_kind)
                 );
                 """;
+        cmd.ExecuteNonQuery();
+
+        int version = ReadUserVersion(conn);
+        if (version < BaselineSchemaVersion)
+        {
+            SetUserVersion(conn, null, BaselineSchemaVersion);
+            version = BaselineSchemaVersion;
+        }
+
+        var pending = new List<DatabaseMigration>();
+        foreach (var m in _migrations)
+        {
+            if (m.TargetVersion > version)
+            {
+                pending.Add(m);
+            }
+        }
+        pending.Sort((a, b) => a.TargetVersion.CompareTo(b.TargetVersion));
+
+        if (pending.Count > 0)
+        {
+            TryCreateMigrationBackup(conn, version);
+            foreach (var migration in pending)
+            {
+                using var tx = conn.BeginTransaction();
+                migration.Apply(conn, tx);
+                SetUserVersion(conn, tx, migration.TargetVersion);
+                tx.Commit();
+                version = migration.TargetVersion;
+            }
+        }
+
+        SchemaVersion = version;
+    }
+
+    public int GetSchemaVersion()
+    {
+        using var conn = CreateConnection();
+        return ReadUserVersion(conn);
+    }
+
+    public bool BackupToFile(string destinationPath)
+    {
+        try
+        {
+            var dir = Path.GetDirectoryName(destinationPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            using var source = CreateConnection();
+            using var dest = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = destinationPath }.ToString());
+            dest.Open();
+            source.BackupDatabase(dest);
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private void TryCreateMigrationBackup(SqliteConnection openConn, int oldVersion)
+    {
+        try
+        {
+            var backupPath = $"{_databasePath}.bak.v{oldVersion}";
+            using var dest = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backupPath }.ToString());
+            dest.Open();
+            openConn.BackupDatabase(dest);
+        }
+        catch
+        {
+            // Continue migration if backup directory cannot write duplicate snapshot
+        }
+    }
+
+    private static int ReadUserVersion(SqliteConnection conn)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA user_version;";
+        var scalar = cmd.ExecuteScalar();
+        return scalar is long lv ? (int)lv : 0;
+    }
+
+    private static void SetUserVersion(SqliteConnection conn, SqliteTransaction? tx, int version)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = $"PRAGMA user_version = {version};";
         cmd.ExecuteNonQuery();
     }
 

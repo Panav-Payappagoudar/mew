@@ -4,6 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:views="using:Browser.Views"
     xmlns:nav="using:Browser.Core.Navigation"
+    xmlns:storage="using:Browser.Core.Storage"
     xmlns:vm="using:Browser.ViewModels"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
@@ -14,6 +15,7 @@
         <Grid.RowDefinitions>
             <RowDefinition x:Name="TitleBarRow" Height="46" />
             <RowDefinition Height="1" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -123,7 +125,7 @@
                             ToolTipService.ToolTip="Site Security &amp; Tracker Blocking"
                             AutomationProperties.Name="Site Security and Tracker Blocking">
                             <StackPanel Orientation="Horizontal" Spacing="4">
-                                <FontIcon Glyph="&#xE83D;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                <FontIcon Glyph="{x:Bind ViewModel.SiteSecurityGlyph, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                                 <TextBlock
                                     Text="{x:Bind ViewModel.BlockedCount, Mode=OneWay}"
                                     FontSize="10.5"
@@ -133,7 +135,7 @@
                             </StackPanel>
                             <Button.Flyout>
                                 <Flyout x:Name="SiteShieldFlyout" Placement="BottomEdgeAlignedLeft" Opening="SiteShieldFlyout_Opening">
-                                    <StackPanel Width="280" Spacing="10" Padding="2">
+                                    <StackPanel Width="290" Spacing="10" Padding="2">
                                         <StackPanel Spacing="2">
                                             <TextBlock
                                                 Text="{x:Bind ViewModel.SiteHostLabel, Mode=OneWay}"
@@ -145,6 +147,18 @@
                                                 Text="{x:Bind ViewModel.SiteSecurityLabel, Mode=OneWay}"
                                                 FontSize="11.5"
                                                 Foreground="{ThemeResource TextSecondaryBrush}" />
+                                            <TextBlock
+                                                Text="{x:Bind ViewModel.SiteCertificateDetail, Mode=OneWay}"
+                                                FontSize="11"
+                                                Foreground="{ThemeResource TextMutedBrush}"
+                                                TextWrapping="Wrap"
+                                                Visibility="{x:Bind ViewModel.HasSiteCertificateDetail, Mode=OneWay}" />
+                                            <TextBlock
+                                                Text="{x:Bind ViewModel.SiteMixedContentDetail, Mode=OneWay}"
+                                                FontSize="11"
+                                                Foreground="#E09B3D"
+                                                TextWrapping="Wrap"
+                                                Visibility="{x:Bind ViewModel.HasSiteMixedContentDetail, Mode=OneWay}" />
                                         </StackPanel>
 
                                         <Border Height="1" Background="{ThemeResource HairlineBorderBrush}" />
@@ -298,12 +312,15 @@
                             <MenuFlyoutItem Text="Find in Page (Ctrl+F)" Command="{x:Bind ViewModel.OpenFindBarCommand}" />
                             <MenuFlyoutItem Text="Reader Mode (Ctrl+Alt+R)" Command="{x:Bind ViewModel.ToggleReaderModeCommand}" />
                             <MenuFlyoutItem Text="Toggle Split View (Ctrl+\)" Command="{x:Bind ViewModel.ToggleSplitWithNewTabCommand}" />
+                            <MenuFlyoutItem Text="Developer Tools (F12)" Command="{x:Bind ViewModel.OpenDevToolsCommand}" />
+                            <MenuFlyoutItem Text="View Page Source (Ctrl+U)" Command="{x:Bind ViewModel.ViewPageSourceCommand}" />
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="Print... (Ctrl+P)" Command="{x:Bind ViewModel.PrintPageCommand}" />
                             <MenuFlyoutItem Text="Save Page As... (Ctrl+S)" Command="{x:Bind ViewModel.SavePageCommand}" />
                             <MenuFlyoutItem Text="Open File... (Ctrl+O)" Command="{x:Bind ViewModel.OpenFileCommand}" />
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="Bookmarks (Ctrl+Shift+O)" Command="{x:Bind ViewModel.Sidebar.OpenBookmarksCommand}" />
+                            <MenuFlyoutItem Text="Toggle Bookmarks Bar (Ctrl+Shift+B)" Command="{x:Bind ViewModel.ToggleBookmarksBarCommand}" />
                             <MenuFlyoutItem Text="History (Ctrl+H)" Command="{x:Bind ViewModel.Sidebar.OpenHistoryCommand}" />
                             <MenuFlyoutItem Text="Downloads (Ctrl+J)" Command="{x:Bind ViewModel.Sidebar.OpenDownloadsCommand}" />
                             <MenuFlyoutSeparator />
@@ -321,6 +338,17 @@
                     </Button.Flyout>
                 </Button>
             </StackPanel>
+
+            <ProgressBar
+                x:Name="TopNavigationProgressBar"
+                Grid.ColumnSpan="4"
+                Height="2"
+                VerticalAlignment="Bottom"
+                IsHitTestVisible="False"
+                IsIndeterminate="True"
+                Background="Transparent"
+                Foreground="{ThemeResource AccentBrush}"
+                Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay}" />
         </Grid>
 
         <Border
@@ -328,8 +356,42 @@
             Background="{ThemeResource HairlineBorderBrush}"
             Visibility="{x:Bind ViewModel.IsChromeVisible, Mode=OneWay}" />
 
+        <!-- Optional Slim Bookmarks Toolbar (Ctrl+Shift+B) -->
+        <Border
+            Grid.Row="2"
+            Height="28"
+            Padding="10,0"
+            Background="{ThemeResource SidebarBackgroundBrush}"
+            BorderBrush="{ThemeResource HairlineBorderBrush}"
+            BorderThickness="0,0,0,1"
+            Visibility="{x:Bind ViewModel.ShowBookmarksBar, Mode=OneWay}">
+            <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{x:Bind ViewModel.BookmarksBarItems}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center" />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="storage:BookmarkEntry">
+                            <Button
+                                Style="{StaticResource SubtleStripButtonStyle}"
+                                Height="22"
+                                Padding="8,0"
+                                Tag="{x:Bind Url}"
+                                Click="BookmarkBarItem_Click"
+                                PointerPressed="BackgroundLink_PointerPressed"
+                                ToolTipService.ToolTip="{x:Bind Url}">
+                                <TextBlock Text="{x:Bind Title}" FontSize="11.5" MaxWidth="140" TextTrimming="CharacterEllipsis" />
+                            </Button>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </Border>
+
         <!-- Main Workspace: Collapsible Vertical Sidebar + Content Area -->
-        <Grid Grid.Row="2" Background="{ThemeResource ShellBackgroundBrush}">
+        <Grid Grid.Row="3" Background="{ThemeResource ShellBackgroundBrush}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -347,13 +409,58 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
-                <!-- Crash Recovery Notice -->
-                <InfoBar
-                    Grid.Row="0"
-                    IsOpen="{x:Bind ViewModel.IsCrashRecoveryBannerOpen, Mode=TwoWay}"
-                    Severity="Informational"
-                    Title="Session recovered"
-                    Message="Previous tabs were restored unloaded to keep startup fast and avoid repeating any page crash." />
+                <!-- Banners: Crash Recovery & Popup Blocker -->
+                <StackPanel Grid.Row="0">
+                    <InfoBar
+                        IsOpen="{x:Bind ViewModel.IsCrashRecoveryBannerOpen, Mode=TwoWay}"
+                        Severity="Informational"
+                        Title="Session recovered"
+                        Message="Previous tabs were restored unloaded to keep startup fast and avoid repeating any page crash." />
+                    <InfoBar
+                        IsOpen="{x:Bind ViewModel.IsPopupBlockedBannerOpen, Mode=TwoWay}"
+                        Severity="Warning"
+                        Title="Pop-up blocked">
+                        <InfoBar.Content>
+                            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,8">
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.BlockedPopupMessage, Mode=OneWay}"
+                                    VerticalAlignment="Center"
+                                    TextWrapping="Wrap" />
+                                <Button
+                                    Content="Always allow"
+                                    Command="{x:Bind ViewModel.AlwaysAllowBlockedPopupsCommand}"
+                                    VerticalAlignment="Center" />
+                            </StackPanel>
+                        </InfoBar.Content>
+                        <InfoBar.ActionButton>
+                            <Button
+                                Content="Open once"
+                                Command="{x:Bind ViewModel.OpenBlockedPopupOnceCommand}" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
+                    <InfoBar
+                        IsOpen="{x:Bind ViewModel.IsDownloadToastOpen, Mode=TwoWay}"
+                        Severity="Success"
+                        Title="Download complete">
+                        <InfoBar.Content>
+                            <StackPanel Orientation="Horizontal" Spacing="10" Margin="0,0,0,8">
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.DownloadToastMessage, Mode=OneWay}"
+                                    VerticalAlignment="Center"
+                                    TextTrimming="CharacterEllipsis" />
+                                <Button
+                                    Content="Folder"
+                                    Command="{x:Bind ViewModel.ShowLastDownloadInFolderCommand}"
+                                    VerticalAlignment="Center" />
+                            </StackPanel>
+                        </InfoBar.Content>
+                        <InfoBar.ActionButton>
+                            <Button
+                                Content="Open"
+                                Command="{x:Bind ViewModel.OpenLastDownloadCommand}" />
+                        </InfoBar.ActionButton>
+                    </InfoBar>
+                </StackPanel>
 
                 <!-- Subtle Split View Control Strip -->
                 <Border
@@ -515,6 +622,7 @@
                                                 BorderThickness="1"
                                                 Tag="{x:Bind Url}"
                                                 Click="QuickPin_Click"
+                                                PointerPressed="BackgroundLink_PointerPressed"
                                                 ToolTipService.ToolTip="{x:Bind Url}">
                                                 <StackPanel Spacing="4" HorizontalAlignment="Stretch">
                                                     <Border

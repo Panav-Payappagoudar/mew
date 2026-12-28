@@ -16,6 +16,7 @@ public interface ITabManager
     event Action<BrowserTabModel?>? ActiveTabChanged;
     event Action<BrowserTabModel>? TabClosing;
     event Action<BrowserTabModel>? TabRestored;
+    event Action<ClosedTabEntry>? TabClosedRecorded;
 
     BrowserTabModel CreateTab(string url = "", string title = "New Tab", bool activate = true, bool isPinned = false, Guid? groupId = null, Guid? spaceId = null, bool isPrivate = false);
     BrowserTabModel DuplicateTab(Guid tabId, bool activate = true);
@@ -24,9 +25,11 @@ public interface ITabManager
     void SelectPreviousTab();
     void SelectTabByIndex(int zeroBasedIndex);
     void CloseTab(Guid tabId);
+    void RemoveTabWithoutRecordingHistory(Guid tabId);
     void CloseOtherTabs(Guid keepTabId);
     void CloseTabsBelow(Guid tabId);
     BrowserTabModel? ReopenLastClosedTab();
+    void LoadClosedHistory(IEnumerable<ClosedTabEntry> entries);
     void TogglePin(Guid tabId);
     void MoveTab(Guid tabId, int targetIndexInCurrentSpace);
 

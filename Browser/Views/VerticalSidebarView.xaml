@@ -94,10 +94,10 @@
                         BorderThickness="0"
                         Click="MuteButton_Click"
                         Tag="{x:Bind Id}"
-                        Visibility="{x:Bind IsAudioPlaying, Mode=OneWay, Converter={StaticResource BoolToVis}}"
+                        Visibility="{x:Bind ShowAudioIndicator, Mode=OneWay, Converter={StaticResource BoolToVis}}"
                         ToolTipService.ToolTip="{x:Bind MuteMenuText, Mode=OneWay}">
                         <FontIcon
-                            Glyph="&#xE767;"
+                            Glyph="{x:Bind AudioIndicatorGlyph, Mode=OneWay}"
                             FontSize="11"
                             Foreground="{ThemeResource AccentBrush}" />
                     </Button>

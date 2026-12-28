@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
@@ -7,17 +8,23 @@ using Browser.Core.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Xaml;
 using Microsoft.Web.WebView2.Core;
 
 namespace Browser.Downloads;
 
 public sealed partial class DownloadItemViewModel : ObservableObject
 {
+    private long _lastSpeedSampleMs;
+    private long _lastSpeedSampleBytes;
+    private double _smoothedBytesPerSec;
+
     public Guid Id { get; }
     public string Url { get; }
     public string FileName { get; }
     public string FilePath { get; }
     public DateTimeOffset StartedUtc { get; }
+    public bool IsPrivate { get; }
 
     [ObservableProperty]
     public partial long TotalBytes { get; set; }
@@ -40,6 +47,27 @@ public sealed partial class DownloadItemViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsCompleted { get; set; }
 
+    [ObservableProperty]
+    public partial bool IsPaused { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanPause { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanResume { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanCancel { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanRetry { get; set; }
+
+    public Visibility PauseVisibility => CanPause ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ResumeVisibility => CanResume ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility CancelVisibility => CanCancel ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility RetryVisibility => CanRetry ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility OpenVisibility => IsCompleted ? Visibility.Visible : Visibility.Collapsed;
+
     public CoreWebView2DownloadOperation? Operation { get; set; }
 
     public DownloadItemViewModel(
@@ -50,7 +78,8 @@ public sealed partial class DownloadItemViewModel : ObservableObject
         long totalBytes,
         long receivedBytes,
         string state,
-        DateTimeOffset startedUtc)
+        DateTimeOffset startedUtc,
+        bool isPrivate = false)
     {
         Id = id;
         Url = url;
@@ -60,23 +89,73 @@ public sealed partial class DownloadItemViewModel : ObservableObject
         ReceivedBytes = receivedBytes;
         State = state;
         StartedUtc = startedUtc;
+        IsPrivate = isPrivate;
+        _lastSpeedSampleMs = Environment.TickCount64;
+        _lastSpeedSampleBytes = receivedBytes;
         RefreshLabels();
+    }
+
+    public void UpdateSpeedSample(long receivedBytes)
+    {
+        long now = Environment.TickCount64;
+        long dtMs = now - _lastSpeedSampleMs;
+        if (dtMs >= 250)
+        {
+            long deltaBytes = Math.Max(0, receivedBytes - _lastSpeedSampleBytes);
+            double instantRate = deltaBytes * 1000.0 / dtMs;
+            _smoothedBytesPerSec = _smoothedBytesPerSec <= 0
+                ? instantRate
+                : _smoothedBytesPerSec * 0.6 + instantRate * 0.4;
+            _lastSpeedSampleMs = now;
+            _lastSpeedSampleBytes = receivedBytes;
+        }
     }
 
     public void RefreshLabels()
     {
         IsInProgress = State == "InProgress";
+        IsPaused = State == "Paused";
         IsCompleted = State == "Completed";
+        CanPause = IsInProgress && Operation is not null;
+        CanResume = State is "Paused" or "Interrupted" && (Operation?.CanResume ?? false);
+        CanCancel = (IsInProgress || IsPaused) && Operation is not null;
+        CanRetry = !CanResume &&
+                   (State is "Interrupted" or "Cancelled" or "Paused") &&
+                   Uri.TryCreate(Url, UriKind.Absolute, out var uri) &&
+                   uri.Scheme is "http" or "https";
         ProgressPercent = TotalBytes > 0 ? Math.Clamp(ReceivedBytes * 100.0 / TotalBytes, 0, 100) : 0;
+
+        string speedSuffix = string.Empty;
+        if (IsInProgress && _smoothedBytesPerSec > 1024)
+        {
+            speedSuffix = $" · {FormatBytes((long)_smoothedBytesPerSec)}/s";
+            if (TotalBytes > ReceivedBytes)
+            {
+                long remSec = (long)Math.Ceiling((TotalBytes - ReceivedBytes) / _smoothedBytesPerSec);
+                if (remSec > 0 && remSec < 36000)
+                {
+                    speedSuffix += $" · {remSec}s left";
+                }
+            }
+        }
 
         StatusText = State switch
         {
             "Completed" => $"{FormatBytes(TotalBytes > 0 ? TotalBytes : ReceivedBytes)} · Completed",
+            "Paused" => TotalBytes > 0
+                ? $"Paused · {FormatBytes(ReceivedBytes)} / {FormatBytes(TotalBytes)} ({ProgressPercent:F0}%)"
+                : $"Paused · {FormatBytes(ReceivedBytes)}",
             "Interrupted" => "Interrupted",
             "Cancelled" => "Cancelled",
-            _ when TotalBytes > 0 => $"{FormatBytes(ReceivedBytes)} / {FormatBytes(TotalBytes)} ({ProgressPercent:F0}%)",
-            _ => $"{FormatBytes(ReceivedBytes)} downloaded"
+            _ when TotalBytes > 0 => $"{FormatBytes(ReceivedBytes)} / {FormatBytes(TotalBytes)} ({ProgressPercent:F0}%){speedSuffix}",
+            _ => $"{FormatBytes(ReceivedBytes)} downloaded{speedSuffix}"
         };
+
+        OnPropertyChanged(nameof(PauseVisibility));
+        OnPropertyChanged(nameof(ResumeVisibility));
+        OnPropertyChanged(nameof(CancelVisibility));
+        OnPropertyChanged(nameof(RetryVisibility));
+        OnPropertyChanged(nameof(OpenVisibility));
     }
 
     public DownloadRecord ToRecord() => new(
@@ -94,13 +173,21 @@ public sealed partial class DownloadItemViewModel : ObservableObject
 
 public sealed class DownloadManagerService
 {
+    private static readonly HashSet<string> DangerousExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".msi", ".msix", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".jse", ".scr", ".com", ".pif", ".lnk", ".reg", ".hta"
+    };
+
     private readonly AppPaths _paths;
     private readonly BrowserSettings _settings;
     private readonly DownloadStore _store;
     private readonly ILogger<DownloadManagerService> _logger;
+    private readonly HashSet<Guid> _userPausedIds = [];
 
     public ObservableCollection<DownloadItemViewModel> Downloads { get; } = [];
     public event Action<DownloadItemViewModel>? DownloadStarted;
+    public event Action<DownloadItemViewModel>? DownloadCompleted;
+    public int SubscriberCount => DownloadStarted?.GetInvocationList().Length ?? 0;
 
     public DownloadManagerService(
         AppPaths paths,
@@ -119,9 +206,15 @@ public sealed class DownloadManagerService
         Downloads.Clear();
         foreach (var rec in _store.GetRecent(40))
         {
-            Downloads.Add(new DownloadItemViewModel(
+            var effectiveState = rec.State is "InProgress" or "Paused" ? "Interrupted" : rec.State;
+            var vm = new DownloadItemViewModel(
                 rec.Id, rec.Url, rec.FileName, rec.FilePath,
-                rec.TotalBytes, rec.ReceivedBytes, rec.State, rec.StartedUtc));
+                rec.TotalBytes, rec.ReceivedBytes, effectiveState, rec.StartedUtc);
+            Downloads.Add(vm);
+            if (!string.Equals(effectiveState, rec.State, StringComparison.Ordinal))
+            {
+                _store.Upsert(vm.ToRecord());
+            }
         }
     }
 
@@ -146,7 +239,8 @@ public sealed class DownloadManagerService
             op.TotalBytesToReceive > 0 ? op.TotalBytesToReceive : 0,
             op.BytesReceived,
             "InProgress",
-            DateTimeOffset.UtcNow)
+            DateTimeOffset.UtcNow,
+            isPrivate)
         {
             Operation = op
         };
@@ -168,6 +262,7 @@ public sealed class DownloadManagerService
             {
                 vm.TotalBytes = op.TotalBytesToReceive > 0 ? op.TotalBytesToReceive : 0;
                 vm.ReceivedBytes = op.BytesReceived;
+                vm.UpdateSpeedSample(op.BytesReceived);
                 vm.RefreshLabels();
             });
         };
@@ -178,17 +273,42 @@ public sealed class DownloadManagerService
             {
                 vm.TotalBytes = op.TotalBytesToReceive > 0 ? op.TotalBytesToReceive : 0;
                 vm.ReceivedBytes = op.BytesReceived;
-                vm.State = op.State switch
+
+                string nextState;
+                if (op.State == CoreWebView2DownloadState.Completed)
                 {
-                    CoreWebView2DownloadState.Completed => "Completed",
-                    CoreWebView2DownloadState.Interrupted =>
-                        op.InterruptReason == CoreWebView2DownloadInterruptReason.UserCanceled ? "Cancelled" : "Interrupted",
-                    _ => "InProgress"
-                };
+                    _userPausedIds.Remove(vm.Id);
+                    nextState = "Completed";
+                }
+                else if (op.State == CoreWebView2DownloadState.Interrupted)
+                {
+                    if (op.InterruptReason == CoreWebView2DownloadInterruptReason.UserPaused ||
+                        _userPausedIds.Contains(vm.Id))
+                    {
+                        nextState = "Paused";
+                    }
+                    else
+                    {
+                        nextState = op.InterruptReason == CoreWebView2DownloadInterruptReason.UserCanceled
+                            ? "Cancelled"
+                            : "Interrupted";
+                    }
+                }
+                else
+                {
+                    _userPausedIds.Remove(vm.Id);
+                    nextState = "InProgress";
+                }
+
+                vm.State = nextState;
                 vm.RefreshLabels();
                 if (!isPrivate)
                 {
                     _store.Upsert(vm.ToRecord());
+                }
+                if (nextState == "Completed")
+                {
+                    DownloadCompleted?.Invoke(vm);
                 }
             });
         };
@@ -196,26 +316,90 @@ public sealed class DownloadManagerService
         _logger.LogInformation("Download started: {File} -> {Path}", vm.FileName, vm.FilePath);
     }
 
-    public void CancelDownload(DownloadItemViewModel item)
+    public bool PauseDownload(DownloadItemViewModel item)
     {
+        if (item.Operation is not { State: CoreWebView2DownloadState.InProgress } op)
+        {
+            return false;
+        }
+
         try
         {
-            item.Operation?.Cancel();
+            _userPausedIds.Add(item.Id);
+            op.Pause();
+            item.State = "Paused";
+            item.RefreshLabels();
+            return true;
         }
-        catch
+        catch (Exception ex)
         {
+            _userPausedIds.Remove(item.Id);
+            _logger.LogDebug(ex, "PauseDownload failed for {File}", item.FileName);
+            return false;
         }
     }
 
-    public void CancelInProgressDownloads()
+    public bool ResumeDownload(DownloadItemViewModel item)
+    {
+        if (item.Operation is not { CanResume: true } op)
+        {
+            return false;
+        }
+
+        try
+        {
+            _userPausedIds.Remove(item.Id);
+            op.Resume();
+            item.State = "InProgress";
+            item.RefreshLabels();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "ResumeDownload failed for {File}", item.FileName);
+            return false;
+        }
+    }
+
+    public void CancelDownload(DownloadItemViewModel item)
+    {
+        _userPausedIds.Remove(item.Id);
+        try
+        {
+            item.Operation?.Cancel();
+            if (item.State == "Paused")
+            {
+                item.State = "Cancelled";
+                item.RefreshLabels();
+                if (!item.IsPrivate)
+                {
+                    _store.Upsert(item.ToRecord());
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "CancelDownload failed for {File}", item.FileName);
+        }
+    }
+
+    public void CancelInProgressDownloads(bool privateOnly = false)
     {
         foreach (var item in Downloads)
         {
-            if (item.IsInProgress)
+            if (privateOnly && !item.IsPrivate) continue;
+            if (item.IsInProgress || item.IsPaused)
             {
                 CancelDownload(item);
             }
         }
+    }
+
+    public static bool IsPotentiallyExecutable(string? filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath)) return false;
+        var ext = Path.GetExtension(filePath);
+        return !string.IsNullOrWhiteSpace(ext) && DangerousExtensions.Contains(ext);
     }
 
     private string ResolveSafeDownloadDirectory()
@@ -278,18 +462,30 @@ public sealed class DownloadManagerService
     public static void OpenDownloadedFile(DownloadItemViewModel item)
     {
         if (!File.Exists(item.FilePath)) return;
-        Process.Start(new ProcessStartInfo(item.FilePath) { UseShellExecute = true });
+        try
+        {
+            Process.Start(new ProcessStartInfo(item.FilePath) { UseShellExecute = true });
+        }
+        catch
+        {
+        }
     }
 
     public static void ShowInFolder(DownloadItemViewModel item)
     {
-        if (File.Exists(item.FilePath))
+        try
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{item.FilePath}\"") { UseShellExecute = true });
+            if (File.Exists(item.FilePath))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{item.FilePath}\"") { UseShellExecute = true });
+            }
+            else if (Path.GetDirectoryName(item.FilePath) is { } dir && Directory.Exists(dir))
+            {
+                Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
+            }
         }
-        else if (Path.GetDirectoryName(item.FilePath) is { } dir && Directory.Exists(dir))
+        catch
         {
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
         }
     }
 
@@ -298,7 +494,7 @@ public sealed class DownloadManagerService
         _store.ClearAll();
         for (int i = Downloads.Count - 1; i >= 0; i--)
         {
-            if (!Downloads[i].IsInProgress)
+            if (!Downloads[i].IsInProgress && !Downloads[i].IsPaused)
             {
                 Downloads.RemoveAt(i);
             }

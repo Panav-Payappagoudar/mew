@@ -73,7 +73,12 @@ public partial class App : Application
         var verifyArg = cmdArgs.FirstOrDefault(a => a.StartsWith("--verify-suite=", StringComparison.OrdinalIgnoreCase));
         var auditArg = cmdArgs.FirstOrDefault(a => a.StartsWith("--audit-suite=", StringComparison.OrdinalIgnoreCase));
         var uxAuditArg = cmdArgs.FirstOrDefault(a => a.StartsWith("--ux-audit=", StringComparison.OrdinalIgnoreCase));
-        bool isVerifyMode = verifyArg is not null || auditArg is not null || uxAuditArg is not null;
+        var stage1Arg = cmdArgs.FirstOrDefault(a => a.StartsWith("--stage1-stability=", StringComparison.OrdinalIgnoreCase));
+        var stage2Arg = cmdArgs.FirstOrDefault(a => a.StartsWith("--stage2-oauth-window=", StringComparison.OrdinalIgnoreCase));
+        var stage3Arg = cmdArgs.FirstOrDefault(a => a.StartsWith("--stage3-library-session=", StringComparison.OrdinalIgnoreCase));
+        var stage4Arg = cmdArgs.FirstOrDefault(a => a.StartsWith("--stage4-security-privacy=", StringComparison.OrdinalIgnoreCase));
+        var stage6Arg = cmdArgs.FirstOrDefault(a => a.StartsWith("--stage6-polish=", StringComparison.OrdinalIgnoreCase));
+        bool isVerifyMode = verifyArg is not null || auditArg is not null || uxAuditArg is not null || stage1Arg is not null || stage2Arg is not null || stage3Arg is not null || stage4Arg is not null || stage6Arg is not null;
         string? launchTarget = ExtractLaunchTargetUri(cmdArgs);
 
         _isVerifyMode = isVerifyMode;
@@ -133,7 +138,74 @@ public partial class App : Application
         logger.LogInformation("MainWindow activated in {ElapsedMs} ms (CrashRecovered={Recovered})",
             activationMs, _wasCrashRecovered);
 
-        if (uxAuditArg is not null)
+        if (stage6Arg is not null)
+        {
+            var outPath = stage6Arg["--stage6-polish=".Length..].Trim('"');
+            await LiveVerificationRunner.RunStage6DailyDriverSuiteAsync(
+                _mainWindow,
+                () => CreateBrowserWindow(isPrivateWindow: false),
+                _serviceProvider.GetRequiredService<BrowserSettings>(),
+                _serviceProvider.GetRequiredService<SettingsStore>(),
+                _serviceProvider.GetRequiredService<WorkspaceStore>(),
+                _serviceProvider.GetRequiredService<SessionStore>(),
+                _serviceProvider.GetRequiredService<ClosedTabStore>(),
+                _serviceProvider.GetRequiredService<ILogger<SessionPersistenceService>>(),
+                outPath);
+        }
+        else if (stage4Arg is not null)
+        {
+            var outPath = stage4Arg["--stage4-security-privacy=".Length..].Trim('"');
+            await LiveVerificationRunner.RunStage4SecurityAndPrivacySuiteAsync(
+                _mainWindow,
+                () => CreateBrowserWindow(isPrivateWindow: true),
+                _serviceProvider.GetRequiredService<HistoryStore>(),
+                _serviceProvider.GetRequiredService<DownloadStore>(),
+                _serviceProvider.GetRequiredService<ClosedTabStore>(),
+                _serviceProvider.GetRequiredService<SitePermissionStore>(),
+                paths,
+                outPath);
+        }
+        else if (stage3Arg is not null)
+        {
+            var outPath = stage3Arg["--stage3-library-session=".Length..].Trim('"');
+            await LiveVerificationRunner.RunStage3LibraryAndSessionSuiteAsync(
+                _mainWindow,
+                () => CreateBrowserWindow(isPrivateWindow: true),
+                db,
+                _serviceProvider.GetRequiredService<BrowserSettings>(),
+                _serviceProvider.GetRequiredService<SettingsStore>(),
+                _serviceProvider.GetRequiredService<BookmarkStore>(),
+                _serviceProvider.GetRequiredService<HistoryStore>(),
+                _serviceProvider.GetRequiredService<DownloadStore>(),
+                _serviceProvider.GetRequiredService<WorkspaceStore>(),
+                _serviceProvider.GetRequiredService<SessionStore>(),
+                _serviceProvider.GetRequiredService<ClosedTabStore>(),
+                _serviceProvider.GetRequiredService<ILogger<SessionPersistenceService>>(),
+                outPath);
+        }
+        else if (stage2Arg is not null)
+        {
+            var outPath = stage2Arg["--stage2-oauth-window=".Length..].Trim('"');
+            await LiveVerificationRunner.RunStage2OAuthAndWindowSuiteAsync(
+                _mainWindow,
+                () => CreateBrowserWindow(isPrivateWindow: false),
+                () => CreateBrowserWindow(isPrivateWindow: true),
+                (srcWinId, tabId, dstWinId) => MoveTabToWindowAsync(srcWinId, tabId, dstWinId),
+                _openWindows,
+                outPath);
+        }
+        else if (stage1Arg is not null)
+        {
+            var outPath = stage1Arg["--stage1-stability=".Length..].Trim('"');
+            await LiveVerificationRunner.RunStage1StabilitySuiteAsync(
+                _mainWindow,
+                () => CreateBrowserWindow(isPrivateWindow: false),
+                () => CreateBrowserWindow(isPrivateWindow: true),
+                _openWindows,
+                db,
+                outPath);
+        }
+        else if (uxAuditArg is not null)
         {
             var outPath = uxAuditArg["--ux-audit=".Length..].Trim('"');
             await LiveVerificationRunner.RunUxOverhaulAuditAsync(
@@ -323,18 +395,34 @@ public partial class App : Application
         var splitView = new SplitViewState();
 
         SessionPersistenceService? sessionPersistence = null;
-        if (!isPrivateWindow && isPrimarySessionWindow)
+        if (!isPrivateWindow)
         {
             sessionPersistence = new SessionPersistenceService(
                 settingsStore,
                 sp.GetRequiredService<WorkspaceStore>(),
                 sp.GetRequiredService<SessionStore>(),
+                sp.GetRequiredService<ClosedTabStore>(),
                 tabManager,
                 workspaceManager,
                 settings,
-                sp.GetRequiredService<ILogger<SessionPersistenceService>>());
-            sessionPersistence.RestoreSession();
+                sp.GetRequiredService<ILogger<SessionPersistenceService>>(),
+                CollectMultiWindowSessionSnapshot);
+
+            if (isPrimarySessionWindow)
+            {
+                sessionPersistence.RestoreSession();
+            }
+            else
+            {
+                sessionPersistence.AttachSecondaryWindow();
+            }
         }
+
+        var coordinator = new WindowCoordinationCallbacks(
+            GetTransferTargets,
+            MoveTabToWindowAsync,
+            SearchOtherWindowTabs,
+            FocusTabInWindow);
 
         var ctx = new WindowSessionContext(
             isPrivateWindow,
@@ -347,7 +435,8 @@ public partial class App : Application
             splitView,
             faviconCache,
             downloadManager,
-            sessionPersistence);
+            sessionPersistence,
+            coordinator);
 
         var vm = new MainWindowViewModel(
             settings,
@@ -409,10 +498,63 @@ public partial class App : Application
             _mainWindow = _openWindows.FirstOrDefault(w => !w.ViewModel.IsPrivateWindow) ?? _openWindows.FirstOrDefault();
         }
 
+        if (!closedWindow.ViewModel.IsPrivateWindow)
+        {
+            var remainingNormal = _openWindows.FirstOrDefault(w => !w.ViewModel.IsPrivateWindow && !w.IsClosed);
+            remainingNormal?.SessionContext.SessionPersistence?.SaveNow();
+        }
+
         if (_openWindows.Count == 0)
         {
             ShutdownApplicationResources();
         }
+    }
+
+    private MultiWindowSessionSnapshot? CollectMultiWindowSessionSnapshot()
+    {
+        var openNormal = _openWindows
+            .Where(w => !w.ViewModel.IsPrivateWindow && !w.IsClosed)
+            .ToList();
+        if (openNormal.Count <= 1)
+        {
+            return null;
+        }
+
+        var spaces = new List<SpaceModel>();
+        var groups = new List<TabGroupModel>();
+        var tabs = new List<BrowserTabModel>();
+        var seenSpaceIds = new HashSet<Guid>();
+        var seenGroupIds = new HashSet<Guid>();
+        var seenTabIds = new HashSet<Guid>();
+
+        var primary = openNormal.FirstOrDefault(w => ReferenceEquals(w, _lastFocusedNormalWindow)) ?? openNormal[0];
+        Guid activeSpaceId = primary.SessionContext.WorkspaceManager.ActiveSpace.Id;
+
+        foreach (var win in openNormal)
+        {
+            win.SessionContext.WorkspaceManager.ActiveSpace.ActiveTabId = win.ViewModel.TabManager.ActiveTab?.Id;
+            bool isFirstWin = ReferenceEquals(win, openNormal[0]);
+            var winTabs = win.ViewModel.TabManager.Tabs;
+            if (!isFirstWin && winTabs.Count == 1 && winTabs[0].IsBlankStartPage)
+            {
+                continue;
+            }
+
+            foreach (var sp in win.SessionContext.WorkspaceManager.Spaces)
+            {
+                if (seenSpaceIds.Add(sp.Id)) spaces.Add(sp);
+            }
+            foreach (var grp in win.ViewModel.TabManager.Groups)
+            {
+                if (seenGroupIds.Add(grp.Id)) groups.Add(grp);
+            }
+            foreach (var tab in winTabs)
+            {
+                if (!tab.IsPrivate && seenTabIds.Add(tab.Id)) tabs.Add(tab);
+            }
+        }
+
+        return tabs.Count > 0 ? new MultiWindowSessionSnapshot(spaces, groups, tabs, activeSpaceId) : null;
     }
 
     private void ShutdownApplicationResources()
@@ -464,11 +606,151 @@ public partial class App : Application
         w.Activate();
     }
 
+    private IReadOnlyList<WindowTargetInfo> GetTransferTargets(Guid sourceWindowId, bool sourceIsPrivate)
+    {
+        var list = new List<WindowTargetInfo>();
+        int idx = 1;
+        foreach (var win in _openWindows)
+        {
+            if (win.SessionContext.WindowId == sourceWindowId ||
+                win.ViewModel.IsPrivateWindow != sourceIsPrivate)
+            {
+                idx++;
+                continue;
+            }
+
+            var activeTitle = win.ViewModel.TabManager.ActiveTab?.Title;
+            var label = string.IsNullOrWhiteSpace(activeTitle)
+                ? $"Window {idx} ({win.ViewModel.TabManager.Tabs.Count} tabs)"
+                : $"Window {idx}: {activeTitle}";
+            list.Add(new WindowTargetInfo(win.SessionContext.WindowId, label, win.ViewModel.IsPrivateWindow));
+            idx++;
+        }
+        return list;
+    }
+
+    private IReadOnlyList<Browser.Core.Navigation.OmniboxSuggestion> SearchOtherWindowTabs(
+        Guid sourceWindowId,
+        bool sourceIsPrivate,
+        string query)
+    {
+        var list = new List<Browser.Core.Navigation.OmniboxSuggestion>();
+        int winNum = 1;
+        foreach (var win in _openWindows)
+        {
+            if (win.SessionContext.WindowId == sourceWindowId ||
+                win.ViewModel.IsPrivateWindow != sourceIsPrivate)
+            {
+                winNum++;
+                continue;
+            }
+
+            foreach (var tab in win.ViewModel.TabManager.Tabs)
+            {
+                if (tab.IsBlankStartPage) continue;
+                if (string.IsNullOrWhiteSpace(query) ||
+                    tab.Title.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                    tab.Url.Contains(query, StringComparison.OrdinalIgnoreCase))
+                {
+                    list.Add(new Browser.Core.Navigation.OmniboxSuggestion(
+                        Browser.Core.Navigation.SuggestionKind.OpenTab,
+                        tab.Title,
+                        tab.Url,
+                        $"Switch to Window {winNum}",
+                        tab.Id,
+                        win.SessionContext.WindowId));
+                }
+            }
+            winNum++;
+        }
+        return list;
+    }
+
+    private void FocusTabInWindow(Guid targetWindowId, Guid targetTabId)
+    {
+        var win = _openWindows.FirstOrDefault(w => w.SessionContext.WindowId == targetWindowId);
+        if (win is null) return;
+
+        win.DispatcherQueue.TryEnqueue(() =>
+        {
+            if (win.AppWindow?.Presenter is OverlappedPresenter p &&
+                p.State == OverlappedPresenterState.Minimized)
+            {
+                p.Restore();
+            }
+
+            var tab = win.ViewModel.TabManager.Tabs.FirstOrDefault(t => t.Id == targetTabId);
+            if (tab is not null)
+            {
+                if (tab.SpaceId != win.ViewModel.TabManager.ActiveSpaceId)
+                {
+                    win.SessionContext.WorkspaceManager.SwitchSpace(tab.SpaceId);
+                }
+                win.ViewModel.TabManager.SelectTab(tab.Id);
+            }
+            win.Activate();
+        });
+    }
+
+    private Task MoveTabToWindowAsync(Guid sourceWindowId, Guid tabId, Guid? targetWindowId)
+    {
+        var sourceWin = _openWindows.FirstOrDefault(w => w.SessionContext.WindowId == sourceWindowId);
+        if (sourceWin is null) return Task.CompletedTask;
+
+        var tab = sourceWin.ViewModel.TabManager.Tabs.FirstOrDefault(t => t.Id == tabId);
+        if (tab is null) return Task.CompletedTask;
+
+        bool sourcePrivate = sourceWin.ViewModel.IsPrivateWindow || tab.IsPrivate;
+        MainWindow? destWin = targetWindowId is { } tid
+            ? _openWindows.FirstOrDefault(w => w.SessionContext.WindowId == tid)
+            : null;
+
+        if (destWin is not null && destWin.ViewModel.IsPrivateWindow != sourcePrivate)
+        {
+            // Enforce strict Private <-> Normal isolation boundary
+            return Task.CompletedTask;
+        }
+
+        string url = sourceWin.TryGetTabHost(tabId)?.CurrentUrl is { Length: > 0 } liveUrl ? liveUrl : tab.Url;
+        string title = tab.Title;
+        string? favicon = tab.FaviconUrl;
+        double zoom = tab.ZoomFactor;
+        bool isPinned = tab.IsPinned;
+        bool isBlank = tab.IsBlankStartPage;
+
+        bool createdNewWindow = destWin is null;
+        destWin ??= CreateBrowserWindow(isPrivateWindow: sourcePrivate, isPrimarySessionWindow: false);
+
+        sourceWin.ViewModel.TabManager.RemoveTabWithoutRecordingHistory(tabId);
+
+        if (destWin.AppWindow?.Presenter is OverlappedPresenter p &&
+            p.State == OverlappedPresenterState.Minimized)
+        {
+            p.Restore();
+        }
+        destWin.Activate();
+
+        var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        destWin.DispatcherQueue.TryEnqueue(async () =>
+        {
+            try
+            {
+                await destWin.ReceiveMovedTabAsync(url, title, favicon, zoom, isPinned, isBlank, replaceSingleBlankTab: createdNewWindow);
+                tcs.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                tcs.TrySetException(ex);
+            }
+        });
+        return tcs.Task;
+    }
+
     private static void ConfigureServices(IServiceCollection services, AppPaths paths)
     {
         services.AddSingleton(paths);
 
-        var db = new SqliteDatabase(paths.DatabasePath);
+        var db = new SqliteDatabase(paths.DatabasePath, AppDatabaseMigrations.All);
         db.EnsureSchema();
         services.AddSingleton(db);
 

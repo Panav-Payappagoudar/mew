@@ -94,6 +94,31 @@ public sealed class HistoryStore
         cmd.ExecuteNonQuery();
     }
 
+    public int DeleteSince(DateTimeOffset cutoffUtc)
+    {
+        using var conn = _db.CreateConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM history WHERE last_visited_utc >= $cutoff";
+        cmd.Parameters.AddWithValue("$cutoff", cutoffUtc.ToUniversalTime().ToString("O"));
+        return cmd.ExecuteNonQuery();
+    }
+
+    public static string GetDateBucketLabel(DateTimeOffset visitedUtc, DateTimeOffset? localNowOverride = null)
+    {
+        var nowLocal = (localNowOverride ?? DateTimeOffset.Now).ToLocalTime().Date;
+        var visitedLocal = visitedUtc.ToLocalTime().Date;
+
+        if (visitedLocal == nowLocal)
+        {
+            return "Today";
+        }
+        if (visitedLocal == nowLocal.AddDays(-1))
+        {
+            return "Yesterday";
+        }
+        return visitedLocal.ToString("ddd, MMM d, yyyy");
+    }
+
     public void ClearAll()
     {
         using var conn = _db.CreateConnection();

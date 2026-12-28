@@ -19,22 +19,26 @@ public sealed record OmniboxSuggestion(
     string Title,
     string Url,
     string Subtitle,
-    Guid? TabId = null);
+    Guid? TabId = null,
+    Guid? WindowId = null);
 
 public sealed class OmniboxSuggestionService
 {
     private readonly ITabManager _tabManager;
     private readonly BookmarkStore _bookmarks;
     private readonly HistoryStore _history;
+    private readonly Func<string, IReadOnlyList<OmniboxSuggestion>>? _externalTabsProvider;
 
     public OmniboxSuggestionService(
         ITabManager tabManager,
         BookmarkStore bookmarks,
-        HistoryStore history)
+        HistoryStore history,
+        Func<string, IReadOnlyList<OmniboxSuggestion>>? externalTabsProvider = null)
     {
         _tabManager = tabManager;
         _bookmarks = bookmarks;
         _history = history;
+        _externalTabsProvider = externalTabsProvider;
     }
 
     public IReadOnlyList<OmniboxSuggestion> GetSuggestions(
@@ -46,6 +50,24 @@ public sealed class OmniboxSuggestionService
         var results = new List<OmniboxSuggestion>();
         var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var query = input?.Trim() ?? string.Empty;
+
+        if (TryExtractScopeFilter(query, out var scope, out var scopedQuery))
+        {
+            if (scope == "tabs")
+            {
+                AddOpenTabSuggestions(results, seenUrls, scopedQuery, maxResults);
+            }
+            else if (scope == "bookmarks")
+            {
+                AddBookmarkSuggestions(results, seenUrls, scopedQuery, maxResults);
+            }
+            else if (scope == "history")
+            {
+                AddHistorySuggestions(results, seenUrls, scopedQuery, maxResults);
+            }
+            return results;
+        }
+
         var matchQuery = query.StartsWith("?", StringComparison.Ordinal)
             ? query[1..].TrimStart()
             : query;
@@ -67,7 +89,25 @@ public sealed class OmniboxSuggestionService
             }
         }
 
-        // Open tabs match
+        AddOpenTabSuggestions(results, seenUrls, matchQuery, maxResults);
+        if (results.Count < maxResults)
+        {
+            AddBookmarkSuggestions(results, seenUrls, matchQuery, maxResults);
+        }
+        if (results.Count < maxResults)
+        {
+            AddHistorySuggestions(results, seenUrls, matchQuery, maxResults);
+        }
+
+        return results;
+    }
+
+    private void AddOpenTabSuggestions(
+        List<OmniboxSuggestion> results,
+        HashSet<string> seenUrls,
+        string matchQuery,
+        int maxResults)
+    {
         foreach (var tab in _tabManager.Tabs)
         {
             if (tab.IsBlankStartPage) continue;
@@ -85,43 +125,84 @@ public sealed class OmniboxSuggestionService
                         tab.Id));
                 }
             }
-            if (results.Count >= maxResults) break;
+            if (results.Count >= maxResults) return;
         }
 
-        // Bookmarks match
-        if (results.Count < maxResults)
+        if (_externalTabsProvider is not null)
         {
-            foreach (var b in _bookmarks.GetAll(matchQuery))
+            foreach (var ext in _externalTabsProvider(matchQuery))
             {
-                if (seenUrls.Add(b.Url))
+                if (seenUrls.Add($"win:{ext.WindowId}:{ext.TabId}"))
                 {
-                    results.Add(new OmniboxSuggestion(
-                        SuggestionKind.Bookmark,
-                        b.Title,
-                        b.Url,
-                        $"Bookmark · {b.Folder}"));
+                    results.Add(ext);
                 }
-                if (results.Count >= maxResults) break;
+                if (results.Count >= maxResults) return;
             }
         }
+    }
 
-        // History match
-        if (results.Count < maxResults)
+    private void AddBookmarkSuggestions(
+        List<OmniboxSuggestion> results,
+        HashSet<string> seenUrls,
+        string matchQuery,
+        int maxResults)
+    {
+        foreach (var b in _bookmarks.GetAll(matchQuery))
         {
-            foreach (var h in _history.Search(matchQuery, 15))
+            if (seenUrls.Add(b.Url))
             {
-                if (seenUrls.Add(h.Url))
-                {
-                    results.Add(new OmniboxSuggestion(
-                        SuggestionKind.History,
-                        h.Title,
-                        h.Url,
-                        $"History · {h.VisitCount} visit{(h.VisitCount == 1 ? "" : "s")}"));
-                }
-                if (results.Count >= maxResults) break;
+                results.Add(new OmniboxSuggestion(
+                    SuggestionKind.Bookmark,
+                    b.Title,
+                    b.Url,
+                    $"Bookmark · {b.Folder}"));
             }
+            if (results.Count >= maxResults) return;
+        }
+    }
+
+    private void AddHistorySuggestions(
+        List<OmniboxSuggestion> results,
+        HashSet<string> seenUrls,
+        string matchQuery,
+        int maxResults)
+    {
+        foreach (var h in _history.Search(matchQuery, 15))
+        {
+            if (seenUrls.Add(h.Url))
+            {
+                results.Add(new OmniboxSuggestion(
+                    SuggestionKind.History,
+                    h.Title,
+                    h.Url,
+                    $"History · {h.VisitCount} visit{(h.VisitCount == 1 ? "" : "s")}"));
+            }
+            if (results.Count >= maxResults) return;
+        }
+    }
+
+    private static bool TryExtractScopeFilter(string trimmed, out string scope, out string term)
+    {
+        scope = string.Empty;
+        term = string.Empty;
+
+        if (!trimmed.StartsWith("@", StringComparison.Ordinal))
+        {
+            return false;
         }
 
-        return results;
+        var parts = trimmed.Split(' ', 2, StringSplitOptions.TrimEntries);
+        var token = parts[0].ToLowerInvariant();
+        term = parts.Length > 1 ? parts[1] : string.Empty;
+
+        scope = token switch
+        {
+            "@tabs" or "@t" => "tabs",
+            "@bookmarks" or "@b" => "bookmarks",
+            "@history" or "@h" => "history",
+            _ => string.Empty
+        };
+
+        return scope.Length > 0;
     }
 }

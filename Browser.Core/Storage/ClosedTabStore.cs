@@ -59,6 +59,14 @@ public sealed class ClosedTabStore
         return list;
     }
 
+    public void PopLatest()
+    {
+        using var conn = _db.CreateConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM closed_tabs WHERE id = (SELECT id FROM closed_tabs ORDER BY id DESC LIMIT 1)";
+        cmd.ExecuteNonQuery();
+    }
+
     public void ClearAll()
     {
         using var conn = _db.CreateConnection();

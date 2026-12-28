@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Browser.Core.Core;
+using Browser.Core.Navigation;
 using Browser.Core.Storage;
 using Browser.Services;
 using Microsoft.Extensions.Logging;
@@ -18,7 +20,8 @@ public sealed record ClearDataOptions(
     bool ClearCookies,
     bool ClearCache,
     bool ClearPermissions,
-    bool ClearDownloads);
+    bool ClearDownloads,
+    DateTimeOffset? StartTimeUtc = null);
 
 public sealed class PrivacyService
 {
@@ -49,6 +52,24 @@ public sealed class PrivacyService
         _logger = logger;
     }
 
+    public static string GetFriendlyPermissionName(string kind) => kind switch
+    {
+        nameof(CoreWebView2PermissionKind.Camera) => "Camera",
+        nameof(CoreWebView2PermissionKind.Microphone) => "Microphone",
+        nameof(CoreWebView2PermissionKind.Geolocation) => "Location",
+        nameof(CoreWebView2PermissionKind.Notifications) => "Notifications",
+        nameof(CoreWebView2PermissionKind.ClipboardRead) => "Clipboard Read",
+        nameof(CoreWebView2PermissionKind.MultipleAutomaticDownloads) => "Automatic Downloads",
+        nameof(CoreWebView2PermissionKind.Autoplay) => "Autoplay Media",
+        nameof(CoreWebView2PermissionKind.FileReadWrite) => "File Access",
+        nameof(CoreWebView2PermissionKind.LocalFonts) => "Local Fonts",
+        nameof(CoreWebView2PermissionKind.OtherSensors) => "Device Sensors",
+        nameof(CoreWebView2PermissionKind.MidiSystemExclusiveMessages) => "MIDI Devices",
+        nameof(CoreWebView2PermissionKind.WindowManagement) => "Window Placement",
+        PopupPolicy.PermissionKind => "Pop-ups",
+        _ => kind
+    };
+
     public void ApplyProfileAndSecuritySettings(CoreWebView2 core, bool isPrivate)
     {
         core.Settings.IsPasswordAutosaveEnabled = !isPrivate && _settings.PasswordAutosaveEnabled;
@@ -77,16 +98,14 @@ public sealed class PrivacyService
         Func<XamlRoot?> xamlRootProvider,
         bool isPrivate)
     {
-        if (!Uri.TryCreate(args.Uri, UriKind.Absolute, out var uri))
+        var origin = SecurityNavigationPolicy.NormalizeOrigin(args.Uri);
+        if (origin is null)
         {
             args.State = CoreWebView2PermissionState.Deny;
             return;
         }
 
-        var origin = $"{uri.Scheme}://{uri.Authority}";
         var kind = args.PermissionKind.ToString();
-
-        // Check saved decision (non-private or read-only lookup)
         var saved = _permissionStore.GetDecision(origin, kind);
         if (saved == "Allow")
         {
@@ -99,7 +118,12 @@ public sealed class PrivacyService
             return;
         }
 
-        // Prompt user cleanly using deferral (serialized so overlapping prompts never crash WinUI ContentDialog)
+        if (xamlRootProvider() is null)
+        {
+            args.State = CoreWebView2PermissionState.Deny;
+            return;
+        }
+
         var deferral = args.GetDeferral();
         dispatcher.TryEnqueue(async () =>
         {
@@ -115,7 +139,9 @@ public sealed class PrivacyService
 
                 var rememberCheck = new CheckBox
                 {
-                    Content = "Remember this decision for this site",
+                    Content = isPrivate
+                        ? "Private sessions never save permissions to disk"
+                        : "Remember this decision for this site",
                     IsChecked = !isPrivate,
                     IsEnabled = !isPrivate
                 };
@@ -123,7 +149,7 @@ public sealed class PrivacyService
                 var panel = new StackPanel { Spacing = 10 };
                 panel.Children.Add(new TextBlock
                 {
-                    Text = $"{origin} wants permission to access: {kind}",
+                    Text = $"{origin} wants permission to access: {GetFriendlyPermissionName(kind)}",
                     TextWrapping = TextWrapping.Wrap
                 });
                 panel.Children.Add(rememberCheck);
@@ -160,6 +186,64 @@ public sealed class PrivacyService
         });
     }
 
+    public void HandleCertificateErrorRequested(
+        CoreWebView2ServerCertificateErrorDetectedEventArgs args,
+        bool isTopLevel,
+        DispatcherQueue dispatcher,
+        Func<XamlRoot?> xamlRootProvider)
+    {
+        if (!isTopLevel || xamlRootProvider() is null)
+        {
+            args.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
+            return;
+        }
+
+        var deferral = args.GetDeferral();
+        dispatcher.TryEnqueue(async () =>
+        {
+            await _promptLock.WaitAsync();
+            try
+            {
+                var root = xamlRootProvider();
+                if (root is null)
+                {
+                    args.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
+                    return;
+                }
+
+                var cert = args.ServerCertificate;
+                var detail = $"Connection to {args.RequestUri} is not private.\n\n" +
+                             $"Error: {args.ErrorStatus}\n" +
+                             $"Subject: {cert?.Subject ?? "Unknown"}\n" +
+                             $"Issuer: {cert?.Issuer ?? "Unknown"}";
+
+                var dialog = new ContentDialog
+                {
+                    Title = "Security Certificate Warning",
+                    Content = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap },
+                    PrimaryButtonText = "Go Back (Safe)",
+                    CloseButtonText = "Proceed Anyway (Unsafe)",
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = root
+                };
+
+                var res = await dialog.ShowAsync();
+                args.Action = res == ContentDialogResult.None
+                    ? CoreWebView2ServerCertificateErrorAction.AlwaysAllow
+                    : CoreWebView2ServerCertificateErrorAction.Cancel;
+            }
+            catch
+            {
+                args.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
+            }
+            finally
+            {
+                _promptLock.Release();
+                deferral.Complete();
+            }
+        });
+    }
+
     public async Task<IReadOnlyList<CoreWebView2Cookie>> GetCookiesForUrlAsync(CoreWebView2? core, string? url)
     {
         if (core is null || string.IsNullOrWhiteSpace(url))
@@ -177,6 +261,45 @@ public sealed class PrivacyService
         }
     }
 
+    public async Task<IReadOnlyList<CoreWebView2Cookie>> GetAllCookiesAsync(CoreWebView2? core, string? filter = null)
+    {
+        if (core is null)
+        {
+            return [];
+        }
+
+        try
+        {
+            var all = await core.Profile.CookieManager.GetCookiesAsync(string.Empty);
+            if (string.IsNullOrWhiteSpace(filter))
+            {
+                return all;
+            }
+
+            var q = filter.Trim();
+            return all.Where(c =>
+                c.Domain.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                c.Name.Contains(q, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+        }
+        catch
+        {
+            return [];
+        }
+    }
+
+    public void DeleteCookie(CoreWebView2? core, CoreWebView2Cookie cookie)
+    {
+        if (core is null) return;
+        try
+        {
+            core.Profile.CookieManager.DeleteCookie(cookie);
+        }
+        catch
+        {
+        }
+    }
+
     public async Task DeleteCookiesForUrlAsync(CoreWebView2? core, string? url)
     {
         if (core is null || string.IsNullOrWhiteSpace(url)) return;
@@ -187,14 +310,76 @@ public sealed class PrivacyService
         }
     }
 
+    public async Task ClearOriginStorageAsync(CoreWebView2? core, string? url)
+    {
+        if (core is null || string.IsNullOrWhiteSpace(url)) return;
+        await DeleteCookiesForUrlAsync(core, url);
+
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+        {
+            try
+            {
+                await core.ExecuteScriptAsync(
+                    """
+                    (async () => {
+                        try { localStorage.clear(); } catch {}
+                        try { sessionStorage.clear(); } catch {}
+                        try {
+                            if (window.caches) {
+                                const keys = await caches.keys();
+                                await Promise.all(keys.map(k => caches.delete(k)));
+                            }
+                        } catch {}
+                        try {
+                            if (navigator.serviceWorker) {
+                                const regs = await navigator.serviceWorker.getRegistrations();
+                                await Promise.all(regs.map(r => r.unregister()));
+                            }
+                        } catch {}
+                        try {
+                            if (indexedDB && indexedDB.databases) {
+                                const dbs = await indexedDB.databases();
+                                for (const db of dbs) {
+                                    if (db.name) indexedDB.deleteDatabase(db.name);
+                                }
+                            }
+                        } catch {}
+                    })();
+                    """);
+            }
+            catch
+            {
+            }
+        }
+    }
+
+    public async Task ClearCertificateExceptionsAsync(CoreWebView2? core)
+    {
+        if (core is null) return;
+        try
+        {
+            await core.ClearServerCertificateErrorActionsAsync();
+        }
+        catch
+        {
+        }
+    }
+
     public async Task ClearBrowsingDataAsync(CoreWebView2? anyCore, ClearDataOptions options)
     {
         if (options.ClearHistory)
         {
-            _historyStore.ClearAll();
+            if (options.StartTimeUtc is { } start)
+            {
+                _historyStore.DeleteSince(start);
+            }
+            else
+            {
+                _historyStore.ClearAll();
+            }
             _closedTabStore.ClearAll();
         }
-        if (options.ClearHistory || options.ClearCache)
+        if ((options.ClearHistory || options.ClearCache) && options.StartTimeUtc is null)
         {
             _faviconCache.Clear();
         }
@@ -217,7 +402,14 @@ public sealed class PrivacyService
 
             if (kinds != 0)
             {
-                await anyCore.Profile.ClearBrowsingDataAsync(kinds);
+                if (options.StartTimeUtc is { } startUtc)
+                {
+                    await anyCore.Profile.ClearBrowsingDataAsync(kinds, startUtc.UtcDateTime, DateTime.UtcNow);
+                }
+                else
+                {
+                    await anyCore.Profile.ClearBrowsingDataAsync(kinds);
+                }
             }
         }
     }

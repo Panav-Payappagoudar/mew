@@ -7,15 +7,21 @@ namespace Browser.Services;
 
 public sealed class RingFileLoggerProvider : ILoggerProvider
 {
+    private const long MaxLogFileBytes = 2 * 1024 * 1024;
+    private const int MaxRecentEntries = 200;
+
     private readonly string _logFilePath;
+    private readonly string _previousLogFilePath;
     private readonly object _writeLock = new();
     private readonly ConcurrentQueue<string> _recentEntries = new();
-    private const int MaxRecentEntries = 200;
+    private int _writesSinceRotationCheck;
 
     public RingFileLoggerProvider(string logsDirectory)
     {
         Directory.CreateDirectory(logsDirectory);
         _logFilePath = Path.Combine(logsDirectory, "mew.log");
+        _previousLogFilePath = Path.Combine(logsDirectory, "mew.previous.log");
+        RotateIfOversized();
     }
 
     public ILogger CreateLogger(string categoryName) => new RingFileLogger(this, categoryName);
@@ -37,12 +43,32 @@ public sealed class RingFileLoggerProvider : ILoggerProvider
         {
             try
             {
+                if (++_writesSinceRotationCheck >= 100)
+                {
+                    _writesSinceRotationCheck = 0;
+                    RotateIfOversized();
+                }
+
                 File.AppendAllText(_logFilePath, line + Environment.NewLine);
             }
             catch
             {
                 // Avoid throwing inside logging sink
             }
+        }
+    }
+
+    private void RotateIfOversized()
+    {
+        try
+        {
+            if (File.Exists(_logFilePath) && new FileInfo(_logFilePath).Length > MaxLogFileBytes)
+            {
+                File.Move(_logFilePath, _previousLogFilePath, overwrite: true);
+            }
+        }
+        catch
+        {
         }
     }
 

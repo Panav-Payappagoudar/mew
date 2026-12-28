@@ -50,10 +50,13 @@ public enum BrowserShortcutCommand
     FindPrevious,
     BookmarkPage,
     OpenBookmarks,
+    ToggleBookmarksBar,
     OpenHistory,
     OpenDownloads,
     NewWindow,
     NewPrivateWindow,
+    CloseWindow,
+    GoHome,
     ToggleFullScreen,
     ZoomIn,
     ZoomOut,
@@ -67,6 +70,8 @@ public enum BrowserShortcutCommand
     ToggleSidebar,
     ToggleSplitView,
     ToggleReaderMode,
+    OpenDevTools,
+    ViewPageSource,
     OpenSettings,
     OpenCommandPalette
 }
@@ -155,6 +160,7 @@ public static class ShortcutRegistry
     public const int VkSpace = 0x20;
     public const int VkPageUp = 0x21;
     public const int VkPageDown = 0x22;
+    public const int VkHome = 0x24;
     public const int VkLeft = 0x25;
     public const int VkRight = 0x27;
     public const int VkDelete = 0x2E;
@@ -170,6 +176,7 @@ public static class ShortcutRegistry
     public const int VkE = 0x45;
     public const int VkF = 0x46;
     public const int VkH = 0x48;
+    public const int VkI = 0x49;
     public const int VkJ = 0x4A;
     public const int VkK = 0x4B;
     public const int VkL = 0x4C;
@@ -179,6 +186,7 @@ public static class ShortcutRegistry
     public const int VkR = 0x52;
     public const int VkS = 0x53;
     public const int VkT = 0x54;
+    public const int VkU = 0x55;
     public const int VkW = 0x57;
 
     public const int VkNumPad0 = 0x60;
@@ -193,6 +201,7 @@ public static class ShortcutRegistry
     public const int VkF5 = 0x74;
     public const int VkF6 = 0x75;
     public const int VkF11 = 0x7A;
+    public const int VkF12 = 0x7B;
 
     public const int VkBrowserBack = 0xA6;
     public const int VkBrowserForward = 0xA7;
@@ -337,7 +346,9 @@ public static class ShortcutRegistry
             "F5" => VkF5,
             "F6" => VkF6,
             "F11" => VkF11,
+            "F12" => VkF12,
             "DELETE" or "DEL" => VkDelete,
+            "HOME" => VkHome,
             "LEFT" => VkLeft,
             "RIGHT" => VkRight,
             "PAGEUP" => VkPageUp,
@@ -365,7 +376,9 @@ public static class ShortcutRegistry
         VkF5 => "F5",
         VkF6 => "F6",
         VkF11 => "F11",
+        VkF12 => "F12",
         VkDelete => "Delete",
+        VkHome => "Home",
         VkLeft => "Left",
         VkRight => "Right",
         VkPageUp => "PageUp",
@@ -427,12 +440,15 @@ public static class ShortcutRegistry
             new(BrowserShortcutCommand.FindPrevious, new KeyChord(VkF3, Shift)),
             new(BrowserShortcutCommand.BookmarkPage, new KeyChord(VkD, Ctrl)),
             new(BrowserShortcutCommand.OpenBookmarks, new KeyChord(VkO, CtrlShift)),
+            new(BrowserShortcutCommand.ToggleBookmarksBar, new KeyChord(VkB, CtrlShift)),
             new(BrowserShortcutCommand.OpenHistory, new KeyChord(VkH, Ctrl)),
             new(BrowserShortcutCommand.OpenDownloads, new KeyChord(VkJ, Ctrl)),
 
             // Windows & fullscreen
             new(BrowserShortcutCommand.NewWindow, new KeyChord(VkN, Ctrl)),
             new(BrowserShortcutCommand.NewPrivateWindow, new KeyChord(VkN, CtrlShift)),
+            new(BrowserShortcutCommand.CloseWindow, new KeyChord(VkW, CtrlShift)),
+            new(BrowserShortcutCommand.GoHome, new KeyChord(VkHome, Alt)),
             new(BrowserShortcutCommand.ToggleFullScreen, new KeyChord(VkF11, None)),
 
             // Zoom (handles standard, Shift+=, and Numpad keys)
@@ -454,6 +470,9 @@ public static class ShortcutRegistry
             new(BrowserShortcutCommand.ToggleSidebar, new KeyChord(VkB, Ctrl), DeferToWebEditable: true),
             new(BrowserShortcutCommand.ToggleSplitView, new KeyChord(VkOemBackslash, Ctrl)),
             new(BrowserShortcutCommand.ToggleReaderMode, new KeyChord(VkR, CtrlAlt)),
+            new(BrowserShortcutCommand.OpenDevTools, new KeyChord(VkF12, None)),
+            new(BrowserShortcutCommand.OpenDevTools, new KeyChord(VkI, CtrlShift)),
+            new(BrowserShortcutCommand.ViewPageSource, new KeyChord(VkU, Ctrl)),
             new(BrowserShortcutCommand.OpenSettings, new KeyChord(VkOemComma, Ctrl))
         };
 

@@ -336,6 +336,26 @@ public sealed partial class VerticalSidebarView : UserControl
         }
 
         flyout.Items.Add(new MenuFlyoutSeparator());
+        var moveWindowSub = new MenuFlyoutSubItem { Text = "Move Tab to Window" };
+        var moveNewWin = new MenuFlyoutItem { Text = "Move to New Window" };
+        moveNewWin.Click += (_, _) => _ = ViewModel.MoveTabToWindowAsync(tab.Id, null);
+        moveWindowSub.Items.Add(moveNewWin);
+
+        var otherWindows = ViewModel.GetTransferTargets();
+        if (otherWindows.Count > 0)
+        {
+            moveWindowSub.Items.Add(new MenuFlyoutSeparator());
+            foreach (var winTarget in otherWindows)
+            {
+                var capturedWinId = winTarget.WindowId;
+                var winItem = new MenuFlyoutItem { Text = winTarget.DisplayTitle };
+                winItem.Click += (_, _) => _ = ViewModel.MoveTabToWindowAsync(tab.Id, capturedWinId);
+                moveWindowSub.Items.Add(winItem);
+            }
+        }
+        flyout.Items.Add(moveWindowSub);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
 
         var closeOther = new MenuFlyoutItem { Text = "Close Other Tabs" };
         closeOther.Click += (_, _) => ViewModel.CloseOtherTabs(tab.Id);
