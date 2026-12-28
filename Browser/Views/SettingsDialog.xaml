@@ -1,0 +1,60 @@
+<ContentDialog
+    x:Class="Browser.Views.SettingsDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Title="Settings"
+    PrimaryButtonText="Save"
+    CloseButtonText="Cancel"
+    DefaultButton="Primary">
+
+    <ScrollViewer MaxHeight="520" MinWidth="480">
+        <StackPanel Spacing="14" Padding="0,4,4,0">
+            <!-- Appearance -->
+            <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Appearance" FontSize="13" FontWeight="SemiBold" />
+                    <ComboBox x:Name="ThemeCombo" Header="Theme" HorizontalAlignment="Stretch">
+                        <ComboBoxItem Content="Dark (Default)" Tag="Dark" />
+                        <ComboBoxItem Content="Light" Tag="Light" />
+                        <ComboBoxItem Content="Use System Theme" Tag="System" />
+                    </ComboBox>
+                    <ToggleSwitch x:Name="SidebarExpandedToggle" Header="Expanded Sidebar by Default" />
+                </StackPanel>
+            </Border>
+
+            <!-- Search & Navigation -->
+            <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Search &amp; Navigation" FontSize="13" FontWeight="SemiBold" />
+                    <ComboBox x:Name="SearchEngineCombo" Header="Default Search Engine" HorizontalAlignment="Stretch" SelectionChanged="SearchEngineCombo_SelectionChanged" />
+                    <TextBox x:Name="CustomSearchTemplateBox" Header="Custom Search URL ({query} placeholder)" PlaceholderText="https://example.com/search?q={query}" Visibility="Collapsed" />
+                    <ToggleSwitch x:Name="HttpsUpgradeToggle" Header="Automatic HTTPS Upgrade for Typed Domains" />
+                </StackPanel>
+            </Border>
+
+            <!-- Memory & Startup -->
+            <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Performance &amp; Session" FontSize="13" FontWeight="SemiBold" />
+                    <ToggleSwitch x:Name="RestoreSessionToggle" Header="Restore Previous Tabs on Startup (Lazy Unloaded)" />
+                    <ToggleSwitch x:Name="AutoSuspendToggle" Header="Automatically Suspend Inactive Background Tabs" />
+                    <NumberBox x:Name="SuspendTimeoutBox" Header="Background Suspension Delay (seconds)" Minimum="15" Maximum="3600" SpinButtonPlacementMode="Inline" />
+                    <NumberBox x:Name="MaxLiveWebViewsBox" Header="Maximum Live Background WebViews" Minimum="2" Maximum="24" SpinButtonPlacementMode="Inline" />
+                </StackPanel>
+            </Border>
+
+            <!-- Autofill & Downloads -->
+            <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="Platform Autofill &amp; Downloads" FontSize="13" FontWeight="SemiBold" />
+                    <ToggleSwitch x:Name="PasswordAutosaveToggle" Header="WebView2 Platform Password Autosave" />
+                    <ToggleSwitch x:Name="GeneralAutofillToggle" Header="General Form Autofill" />
+                    <TextBox x:Name="DownloadFolderBox" Header="Download Folder (leave blank for Windows Downloads)" PlaceholderText="Default Windows Downloads folder" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

@@ -1,0 +1,41 @@
+using System;
+using System.IO;
+
+namespace Browser.Core.Core;
+
+public sealed class AppPaths
+{
+    public string BaseDataDirectory { get; }
+    public string DatabasePath { get; }
+    public string WebView2UserDataDirectory { get; }
+    public string FilterListsDirectory { get; }
+    public string LogsDirectory { get; }
+    public string DownloadsFallbackDirectory { get; }
+    public string CrashLockFilePath { get; }
+
+    public AppPaths(string? customBaseDirectory = null)
+    {
+        BaseDataDirectory = string.IsNullOrWhiteSpace(customBaseDirectory)
+            ? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "MewBrowser")
+            : customBaseDirectory;
+
+        DatabasePath = Path.Combine(BaseDataDirectory, "mew.db");
+        WebView2UserDataDirectory = Path.Combine(BaseDataDirectory, "WebView2");
+        FilterListsDirectory = Path.Combine(BaseDataDirectory, "FilterLists");
+        LogsDirectory = Path.Combine(BaseDataDirectory, "Logs");
+        CrashLockFilePath = Path.Combine(BaseDataDirectory, "running.lock");
+        DownloadsFallbackDirectory = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "Downloads");
+    }
+
+    public void EnsureDirectoriesExist()
+    {
+        Directory.CreateDirectory(BaseDataDirectory);
+        Directory.CreateDirectory(WebView2UserDataDirectory);
+        Directory.CreateDirectory(FilterListsDirectory);
+        Directory.CreateDirectory(LogsDirectory);
+    }
+}

@@ -1,0 +1,89 @@
+using Browser.Core.AdBlocking;
+using Xunit;
+
+namespace Browser.Tests;
+
+public class AdBlockFilterEngineTests
+{
+    [Fact]
+    public void EasyListParser_ParsesDomainAnchorsExceptionsAndHosts()
+    {
+        var rules = new[]
+        {
+            "! Comment line",
+            "##.ad-banner",
+            "||doubleclick.net^",
+            "||google-analytics.com^$third-party",
+            "@@||allowed.doubleclick.net^",
+            "0.0.0.0 tracker.bad.org",
+            "*ad_pixel_beacon*$image,third-party"
+        };
+
+        var parsed = EasyListParser.Parse(rules);
+        Assert.Contains("doubleclick.net", parsed.BlockedDomains);
+        Assert.Contains("tracker.bad.org", parsed.BlockedDomains);
+        Assert.Contains("google-analytics.com", parsed.ThirdPartyOnlyDomains);
+        Assert.Contains("allowed.doubleclick.net", parsed.ExceptionDomains);
+        Assert.Single(parsed.PatternRules);
+    }
+
+    [Fact]
+    public void FilterEngine_BlocksThirdPartyTracker_AllowsFirstPartyAndAllowlist()
+    {
+        var engine = new FilterEngine();
+        engine.LoadRules(DefaultTrackerRules.BuiltInLines, ["trustedsite.org"]);
+
+        var blocked = engine.Evaluate(new BlockCheckContext(
+            "https://www.google-analytics.com/analytics.js",
+            "www.google-analytics.com",
+            "news.ycombinator.com",
+            BlockResourceType.Script));
+        Assert.True(blocked.ShouldBlock);
+
+        // Allowlisted site bypasses blocking
+        var allowlisted = engine.Evaluate(new BlockCheckContext(
+            "https://www.google-analytics.com/analytics.js",
+            "www.google-analytics.com",
+            "trustedsite.org",
+            BlockResourceType.Script));
+        Assert.False(allowlisted.ShouldBlock);
+
+        // First-party request to same domain does not trigger $third-party rule
+        var firstParty = engine.Evaluate(new BlockCheckContext(
+            "https://analytics.google-analytics.com/home",
+            "analytics.google-analytics.com",
+            "google-analytics.com",
+            BlockResourceType.Script));
+        Assert.False(firstParty.ShouldBlock);
+    }
+
+    [Fact]
+    public void FilterEngine_DoesNotBreakCoreSites()
+    {
+        var engine = new FilterEngine();
+        engine.LoadRules(DefaultTrackerRules.BuiltInLines);
+
+        string[] essentialHosts =
+        [
+            "www.google.com",
+            "mail.google.com",
+            "docs.google.com",
+            "www.youtube.com",
+            "i.ytimg.com",
+            "github.com",
+            "github.githubassets.com",
+            "www.reddit.com",
+            "en.wikipedia.org"
+        ];
+
+        foreach (var host in essentialHosts)
+        {
+            var decision = engine.Evaluate(new BlockCheckContext(
+                $"https://{host}/app.js",
+                host,
+                host,
+                BlockResourceType.Script));
+            Assert.False(decision.ShouldBlock);
+        }
+    }
+}

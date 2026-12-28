@@ -1,0 +1,311 @@
+using System;
+using System.Linq;
+using Browser.Core.Tabs;
+using Browser.ViewModels;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Xaml.Media;
+
+namespace Browser.Views;
+
+public sealed partial class VerticalSidebarView : UserControl
+{
+    private Guid? _draggedTabId;
+
+    public SidebarViewModel ViewModel { get; private set; } = null!;
+
+    public VerticalSidebarView()
+    {
+        InitializeComponent();
+    }
+
+    public void Bind(SidebarViewModel viewModel)
+    {
+        ViewModel = viewModel;
+        Bindings.Update();
+    }
+
+    private void SpaceSwitcherBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement anchor) return;
+
+        var flyout = new MenuFlyout();
+        foreach (var space in ViewModel.Spaces)
+        {
+            var item = new ToggleMenuFlyoutItem
+            {
+                Text = space.Name,
+                IsChecked = space.IsActive
+            };
+            var id = space.Id;
+            item.Click += (_, _) => ViewModel.SwitchSpace(id);
+            flyout.Items.Add(item);
+        }
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        var newSpace = new MenuFlyoutItem { Text = "New Space..." };
+        newSpace.Click += async (_, _) => await PromptNewSpaceAsync();
+        flyout.Items.Add(newSpace);
+
+        var renameSpace = new MenuFlyoutItem { Text = "Rename Current Space..." };
+        renameSpace.Click += async (_, _) => await PromptRenameSpaceAsync();
+        flyout.Items.Add(renameSpace);
+
+        if (ViewModel.CanDeleteActiveSpace)
+        {
+            var deleteSpace = new MenuFlyoutItem { Text = "Delete Current Space" };
+            deleteSpace.Click += (_, _) => ViewModel.DeleteActiveSpace();
+            flyout.Items.Add(deleteSpace);
+        }
+
+        flyout.ShowAt(anchor);
+    }
+
+    private async System.Threading.Tasks.Task PromptNewSpaceAsync()
+    {
+        var input = new TextBox { PlaceholderText = "Space name (e.g., Work, Research)" };
+        var dialog = new ContentDialog
+        {
+            Title = "New Space",
+            Content = input,
+            PrimaryButtonText = "Create",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            ViewModel.CreateSpace(input.Text);
+        }
+    }
+
+    private async System.Threading.Tasks.Task PromptRenameSpaceAsync()
+    {
+        var input = new TextBox { Text = ViewModel.SpaceDisplayName };
+        var dialog = new ContentDialog
+        {
+            Title = "Rename Space",
+            Content = input,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            ViewModel.RenameActiveSpace(input.Text);
+        }
+    }
+
+    private void TabList_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is TabItemViewModel tab)
+        {
+            ViewModel.SelectTab(tab.Id);
+        }
+    }
+
+    private void CloseTabButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: Guid tabId })
+        {
+            ViewModel.CloseTab(tabId);
+        }
+    }
+
+    private void MuteButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: Guid tabId })
+        {
+            ViewModel.RequestToggleMute(tabId);
+        }
+    }
+
+    private void TabRow_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: TabItemViewModel tab })
+        {
+            var point = e.GetCurrentPoint(null);
+            if (point.Properties.IsMiddleButtonPressed)
+            {
+                e.Handled = true;
+                ViewModel.CloseTab(tab.Id);
+            }
+        }
+    }
+
+    private void TabRow_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is Grid grid)
+        {
+            if (grid.DataContext is TabItemViewModel { IsActive: false })
+            {
+                grid.Background = (Brush)Application.Current.Resources["SurfaceHoverBrush"];
+            }
+
+            if (grid.FindName("CloseTabBtn") is Button btn)
+            {
+                btn.Opacity = 1.0;
+            }
+        }
+    }
+
+    private void TabRow_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is Grid grid)
+        {
+            grid.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            if (grid.FindName("CloseTabBtn") is Button btn)
+            {
+                btn.Opacity = 0.0;
+            }
+        }
+    }
+
+    private void TabRow_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: TabItemViewModel tab } anchor)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var flyout = BuildTabContextMenu(tab);
+        flyout.ShowAt(anchor, e.GetPosition(anchor));
+    }
+
+    private MenuFlyout BuildTabContextMenu(TabItemViewModel tab)
+    {
+        var flyout = new MenuFlyout();
+
+        var newTabBelow = new MenuFlyoutItem { Text = "New Tab Below" };
+        newTabBelow.Click += (_, _) => ViewModel.CreateNewTabBelow(tab.Id);
+        flyout.Items.Add(newTabBelow);
+
+        if (!tab.IsActive)
+        {
+            var split = new MenuFlyoutItem { Text = "Open in Split View" };
+            split.Click += (_, _) => ViewModel.RequestOpenInSplitView(tab.Id);
+            flyout.Items.Add(split);
+        }
+
+        var duplicate = new MenuFlyoutItem { Text = "Duplicate Tab" };
+        duplicate.Click += (_, _) => ViewModel.DuplicateTab(tab.Id);
+        flyout.Items.Add(duplicate);
+
+        var pin = new MenuFlyoutItem { Text = tab.PinMenuText };
+        pin.Click += (_, _) => ViewModel.TogglePin(tab.Id);
+        flyout.Items.Add(pin);
+
+        var mute = new MenuFlyoutItem { Text = tab.MuteMenuText };
+        mute.Click += (_, _) => ViewModel.RequestToggleMute(tab.Id);
+        flyout.Items.Add(mute);
+
+        if (!tab.IsActive && tab.LifecycleState is TabLifecycleState.Active or TabLifecycleState.LowMemory)
+        {
+            var suspend = new MenuFlyoutItem { Text = "Suspend Tab" };
+            suspend.Click += (_, _) => ViewModel.RequestSuspendTab(tab.Id);
+            flyout.Items.Add(suspend);
+
+            var discard = new MenuFlyoutItem { Text = "Release Memory (Discard)" };
+            discard.Click += (_, _) => ViewModel.RequestDiscardTab(tab.Id);
+            flyout.Items.Add(discard);
+        }
+
+        if (!tab.IsPinned)
+        {
+            flyout.Items.Add(new MenuFlyoutSeparator());
+            var groupSub = new MenuFlyoutSubItem { Text = "Tab Group" };
+
+            var createGroup = new MenuFlyoutItem { Text = "New Group..." };
+            createGroup.Click += async (_, _) => await PromptCreateGroupAsync(tab.Id);
+            groupSub.Items.Add(createGroup);
+
+            if (ViewModel.ActiveSpaceGroups.Count > 0)
+            {
+                groupSub.Items.Add(new MenuFlyoutSeparator());
+                foreach (var group in ViewModel.ActiveSpaceGroups)
+                {
+                    var item = new MenuFlyoutItem { Text = group.Title };
+                    var groupId = group.Id;
+                    item.Click += (_, _) => ViewModel.AssignTabToGroup(tab.Id, groupId);
+                    groupSub.Items.Add(item);
+                }
+            }
+
+            if (tab.HasGroup)
+            {
+                groupSub.Items.Add(new MenuFlyoutSeparator());
+                var removeGroup = new MenuFlyoutItem { Text = "Remove from Group" };
+                removeGroup.Click += (_, _) => ViewModel.AssignTabToGroup(tab.Id, null);
+                groupSub.Items.Add(removeGroup);
+            }
+
+            flyout.Items.Add(groupSub);
+        }
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        var closeOther = new MenuFlyoutItem { Text = "Close Other Tabs" };
+        closeOther.Click += (_, _) => ViewModel.CloseOtherTabs(tab.Id);
+        flyout.Items.Add(closeOther);
+
+        var closeBelow = new MenuFlyoutItem { Text = "Close Tabs Below" };
+        closeBelow.Click += (_, _) => ViewModel.CloseTabsBelow(tab.Id);
+        flyout.Items.Add(closeBelow);
+
+        var close = new MenuFlyoutItem { Text = "Close Tab" };
+        close.Click += (_, _) => ViewModel.CloseTab(tab.Id);
+        flyout.Items.Add(close);
+
+        return flyout;
+    }
+
+    private async System.Threading.Tasks.Task PromptCreateGroupAsync(Guid tabId)
+    {
+        var input = new TextBox { PlaceholderText = "Group name (e.g., Research)" };
+        var dialog = new ContentDialog
+        {
+            Title = "New Tab Group",
+            Content = input,
+            PrimaryButtonText = "Create",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            var title = string.IsNullOrWhiteSpace(input.Text) ? "Group" : input.Text;
+            ViewModel.CreateGroupForTab(tabId, title);
+        }
+    }
+
+    private void RegularTabsList_DragItemsStarting(object sender, DragItemsStartingEventArgs e)
+    {
+        if (e.Items.FirstOrDefault() is TabItemViewModel tab)
+        {
+            _draggedTabId = tab.Id;
+        }
+    }
+
+    private void RegularTabsList_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
+    {
+        if (_draggedTabId is { } movedId)
+        {
+            _draggedTabId = null;
+            for (int i = 0; i < ViewModel.RegularTabs.Count; i++)
+            {
+                if (ViewModel.RegularTabs[i].Id == movedId)
+                {
+                    ViewModel.CommitDragReorder(movedId, i);
+                    break;
+                }
+            }
+        }
+    }
+}

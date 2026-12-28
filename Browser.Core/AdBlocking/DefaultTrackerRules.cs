@@ -1,0 +1,66 @@
+namespace Browser.Core.AdBlocking;
+
+public static class DefaultTrackerRules
+{
+    public const string DefaultSubscriptionId = "mew-built-in-trackers";
+    public const string PeterLoweListUrl = "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext";
+
+    public static readonly string[] BuiltInLines =
+    [
+        "! Mew Built-In Minimal Tracker & Ad Domain Filter List",
+        "! Designed to block major ad networks & cross-site trackers without breaking core web apps.",
+        "||doubleclick.net^",
+        "||googlesyndication.com^",
+        "||googleadservices.com^",
+        "||googletagservices.com^",
+        "||googletagmanager.com^$third-party",
+        "||google-analytics.com^$third-party",
+        "||adservice.google.com^",
+        "||2mdn.net^",
+        "||adnxs.com^",
+        "||amazon-adsystem.com^$third-party",
+        "||criteo.com^",
+        "||criteo.net^",
+        "||outbrain.com^",
+        "||taboola.com^",
+        "||scorecardresearch.com^",
+        "||quantserve.com^",
+        "||pubmatic.com^",
+        "||rubiconproject.com^",
+        "||openx.net^",
+        "||casalemedia.com^",
+        "||moatads.com^",
+        "||adsrvr.org^",
+        "||demdex.net^",
+        "||omtrdc.net^",
+        "||hotjar.com^$third-party",
+        "||segment.io^$third-party",
+        "||cdn.segment.com^$third-party",
+        "||mixpanel.com^$third-party",
+        "||amplitude.com^$third-party",
+        "||clarity.ms^$third-party",
+        "||bat.bing.com^$third-party",
+        "||ads-twitter.com^",
+        "||analytics.twitter.com^",
+        "||connect.facebook.net^$third-party",
+        "||pixel.facebook.com^",
+        "||chartbeat.com^",
+        "||newrelic.com^$third-party",
+        "||nr-data.net^$third-party",
+        "||sentry.io^$third-party",
+        "||bugsnag.com^$third-party",
+        "||optimizely.com^$third-party",
+        "||fullstory.com^$third-party",
+        "||mouseflow.com^$third-party",
+        "||crazyegg.com^$third-party",
+        "||ads.reddit.com^",
+        "||alb.reddit.com^",
+        "||events.redditmedia.com^",
+        "||ad.doubleclick.net^",
+        "||pagead2.googlesyndication.com^",
+        "||tpc.googlesyndication.com^",
+        "||static.ads-twitter.com^",
+        "||tracking.epicgames.com^",
+        "||sb.scorecardresearch.com^"
+    ];
+}

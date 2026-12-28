@@ -1,0 +1,558 @@
+<Window
+    x:Class="Browser.Views.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:views="using:Browser.Views"
+    xmlns:nav="using:Browser.Core.Navigation"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Title="Mew">
+
+    <Grid x:Name="RootGrid" Background="{ThemeResource ShellBackgroundBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition x:Name="TitleBarRow" Height="44" />
+            <RowDefinition Height="1" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Compact Custom Title Bar & Navigation Header -->
+        <Grid
+            x:Name="TitleBarGrid"
+            Grid.Row="0"
+            Background="{ThemeResource ShellBackgroundBrush}"
+            Visibility="{x:Bind ViewModel.IsChromeVisible, Mode=OneWay}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="RightCaptionInsetColumn" Width="138" />
+            </Grid.ColumnDefinitions>
+
+            <Border x:Name="DragTitleBar" Grid.ColumnSpan="4" Background="Transparent" />
+
+            <!-- Left navigation controls -->
+            <StackPanel
+                x:Name="NavButtonsPanel"
+                Grid.Column="0"
+                Orientation="Horizontal"
+                Spacing="2"
+                Margin="10,0,8,0"
+                VerticalAlignment="Center">
+                <Button
+                    x:Name="SidebarToggleBtn"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    Command="{x:Bind ViewModel.Sidebar.ToggleExpandedCommand}"
+                    ToolTipService.ToolTip="Toggle Sidebar (Ctrl+B)"
+                    AutomationProperties.Name="Toggle Sidebar">
+                    <FontIcon Glyph="&#xE700;" FontSize="12" />
+                </Button>
+                <Button
+                    x:Name="BackButton"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    IsEnabled="{x:Bind ViewModel.CanGoBack, Mode=OneWay}"
+                    Command="{x:Bind ViewModel.GoBackCommand}"
+                    ToolTipService.ToolTip="Back (Alt+Left)"
+                    AutomationProperties.Name="Back">
+                    <FontIcon Glyph="&#xE72B;" FontSize="13" />
+                </Button>
+                <Button
+                    x:Name="ForwardButton"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    IsEnabled="{x:Bind ViewModel.CanGoForward, Mode=OneWay}"
+                    Command="{x:Bind ViewModel.GoForwardCommand}"
+                    ToolTipService.ToolTip="Forward (Alt+Right)"
+                    AutomationProperties.Name="Forward">
+                    <FontIcon Glyph="&#xE72A;" FontSize="13" />
+                </Button>
+                <Button
+                    x:Name="ReloadButton"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    Command="{x:Bind ViewModel.ReloadOrStopCommand}"
+                    ToolTipService.ToolTip="Reload (Ctrl+R)"
+                    AutomationProperties.Name="Reload">
+                    <FontIcon x:Name="ReloadIcon" Glyph="&#xE72C;" FontSize="13" />
+                </Button>
+            </StackPanel>
+
+            <!-- Centered restrained Address & Search Bar -->
+            <Grid Grid.Column="1" VerticalAlignment="Center" Margin="8,0">
+                <Border
+                    x:Name="AddressBarBorder"
+                    MaxWidth="640"
+                    HorizontalAlignment="Stretch"
+                    Height="30"
+                    CornerRadius="7"
+                    Background="{ThemeResource AddressBarBackgroundBrush}"
+                    BorderBrush="{ThemeResource HairlineBorderBrush}"
+                    BorderThickness="1">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border
+                            Grid.Column="0"
+                            Margin="6,0,2,0"
+                            Padding="6,2"
+                            CornerRadius="4"
+                            Background="{ThemeResource AccentSubtleBrush}"
+                            Visibility="{x:Bind ViewModel.IsPrivateWindow, Mode=OneWay}"
+                            VerticalAlignment="Center">
+                            <TextBlock Text="Private" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource AccentBrush}" />
+                        </Border>
+
+                        <Button
+                            Grid.Column="1"
+                            Height="24"
+                            Padding="6,0"
+                            Margin="4,0,2,0"
+                            CornerRadius="4"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Command="{x:Bind ViewModel.OpenPrivacyDialogCommand}"
+                            ToolTipService.ToolTip="Privacy &amp; Tracker Blocking">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <FontIcon Glyph="&#xE83D;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                <TextBlock
+                                    Text="{x:Bind ViewModel.BlockedCount, Mode=OneWay}"
+                                    FontSize="10.5"
+                                    Foreground="{ThemeResource AccentBrush}"
+                                    Visibility="{x:Bind ViewModel.ShowBlockedCountBadge, Mode=OneWay}"
+                                    VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <TextBox
+                            x:Name="AddressBox"
+                            Grid.Column="2"
+                            Text="{x:Bind ViewModel.AddressText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            PlaceholderText="Search or enter website..."
+                            BorderThickness="0"
+                            Background="Transparent"
+                            Foreground="{ThemeResource TextPrimaryBrush}"
+                            FontSize="13"
+                            Padding="2,4,8,4"
+                            VerticalAlignment="Center"
+                            KeyDown="AddressBox_KeyDown"
+                            TextChanged="AddressBox_TextChanged"
+                            GotFocus="AddressBox_GotFocus"
+                            LostFocus="AddressBox_LostFocus" />
+
+                        <Button
+                            Grid.Column="3"
+                            Padding="6,2"
+                            Margin="0,0,4,0"
+                            Height="20"
+                            CornerRadius="4"
+                            Background="{ThemeResource SurfaceElevatedBrush}"
+                            BorderThickness="0"
+                            Command="{x:Bind ViewModel.ZoomResetCommand}"
+                            Visibility="{x:Bind ViewModel.ShowZoomBadge, Mode=OneWay}"
+                            ToolTipService.ToolTip="Reset Zoom (Ctrl+0)">
+                            <TextBlock
+                                Text="{x:Bind ViewModel.ZoomDisplay, Mode=OneWay}"
+                                FontSize="11"
+                                Foreground="{ThemeResource TextSecondaryBrush}" />
+                        </Button>
+
+                        <Button
+                            Grid.Column="4"
+                            Width="24"
+                            Height="24"
+                            Padding="0"
+                            Margin="0,0,2,0"
+                            CornerRadius="4"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Command="{x:Bind ViewModel.ToggleReaderModeCommand}"
+                            Visibility="{x:Bind ViewModel.CanShowPageTools, Mode=OneWay}"
+                            ToolTipService.ToolTip="Reader Mode (Ctrl+Alt+R)">
+                            <FontIcon Glyph="&#xE736;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                        </Button>
+
+                        <Button
+                            Grid.Column="5"
+                            Width="24"
+                            Height="24"
+                            Padding="0"
+                            Margin="0,0,4,0"
+                            CornerRadius="4"
+                            Background="Transparent"
+                            BorderThickness="0"
+                            Command="{x:Bind ViewModel.ToggleBookmarkCommand}"
+                            Visibility="{x:Bind ViewModel.CanShowPageTools, Mode=OneWay}"
+                            ToolTipService.ToolTip="Bookmark Page (Ctrl+D)">
+                            <FontIcon Glyph="{x:Bind ViewModel.BookmarkStarGlyph, Mode=OneWay}" FontSize="12" Foreground="{ThemeResource AccentBrush}" />
+                        </Button>
+
+                        <ProgressRing
+                            Grid.Column="6"
+                            Width="13"
+                            Height="13"
+                            Margin="0,0,8,0"
+                            IsActive="{x:Bind ViewModel.IsLoading, Mode=OneWay}"
+                            Visibility="{x:Bind ViewModel.IsLoading, Mode=OneWay}"
+                            VerticalAlignment="Center" />
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- Right compact actions -->
+            <StackPanel
+                x:Name="RightToolbarPanel"
+                Grid.Column="2"
+                Orientation="Horizontal"
+                Spacing="2"
+                Margin="4,0,6,0"
+                VerticalAlignment="Center">
+                <Button
+                    x:Name="SplitToggleBtn"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    Command="{x:Bind ViewModel.ToggleSplitWithNewTabCommand}"
+                    ToolTipService.ToolTip="Toggle Split View (Ctrl+\)"
+                    AutomationProperties.Name="Split View">
+                    <FontIcon Glyph="&#xE89F;" FontSize="12" />
+                </Button>
+                <Button
+                    x:Name="NewTabButton"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    Command="{x:Bind ViewModel.OpenNewTabCommand}"
+                    ToolTipService.ToolTip="New Tab (Ctrl+T)"
+                    AutomationProperties.Name="New Tab">
+                    <FontIcon Glyph="&#xE710;" FontSize="13" />
+                </Button>
+                <Button
+                    x:Name="MenuButton"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    ToolTipService.ToolTip="Browser Menu"
+                    AutomationProperties.Name="Browser Menu">
+                    <FontIcon Glyph="&#xE712;" FontSize="13" />
+                    <Button.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuFlyoutItem Text="New Tab (Ctrl+T)" Command="{x:Bind ViewModel.OpenNewTabCommand}" />
+                            <MenuFlyoutItem Text="New Private Window (Ctrl+Shift+N)" Command="{x:Bind ViewModel.OpenNewPrivateWindowCommand}" />
+                            <MenuFlyoutItem Text="Duplicate Tab" Command="{x:Bind ViewModel.DuplicateActiveTabCommand}" />
+                            <MenuFlyoutItem Text="Reopen Closed Tab (Ctrl+Shift+T)" Command="{x:Bind ViewModel.ReopenClosedTabCommand}" />
+                            <MenuFlyoutItem Text="Close Tab (Ctrl+W)" Command="{x:Bind ViewModel.CloseActiveTabCommand}" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Find in Page (Ctrl+F)" Command="{x:Bind ViewModel.OpenFindBarCommand}" />
+                            <MenuFlyoutItem Text="Reader Mode (Ctrl+Alt+R)" Command="{x:Bind ViewModel.ToggleReaderModeCommand}" />
+                            <MenuFlyoutItem Text="Toggle Split View (Ctrl+\)" Command="{x:Bind ViewModel.ToggleSplitWithNewTabCommand}" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Bookmarks (Ctrl+Shift+O)" Command="{x:Bind ViewModel.Sidebar.OpenBookmarksCommand}" />
+                            <MenuFlyoutItem Text="History (Ctrl+H)" Command="{x:Bind ViewModel.Sidebar.OpenHistoryCommand}" />
+                            <MenuFlyoutItem Text="Downloads (Ctrl+J)" Command="{x:Bind ViewModel.Sidebar.OpenDownloadsCommand}" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Privacy &amp; Blocking..." Command="{x:Bind ViewModel.OpenPrivacyDialogCommand}" />
+                            <MenuFlyoutItem Text="Performance &amp; Memory..." Command="{x:Bind ViewModel.Sidebar.OpenPerformanceDialogCommand}" />
+                            <MenuFlyoutItem Text="Settings (Ctrl+,)" Command="{x:Bind ViewModel.OpenSettingsDialogCommand}" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Zoom In" Command="{x:Bind ViewModel.ZoomInCommand}" />
+                            <MenuFlyoutItem Text="Zoom Out" Command="{x:Bind ViewModel.ZoomOutCommand}" />
+                            <MenuFlyoutItem Text="Reset Zoom" Command="{x:Bind ViewModel.ZoomResetCommand}" />
+                            <MenuFlyoutSeparator />
+                            <MenuFlyoutItem Text="Toggle Full Screen (F11)" Command="{x:Bind ViewModel.ToggleFullScreenCommand}" />
+                            <MenuFlyoutItem Text="Start Page" Click="MenuStartPage_Click" />
+                        </MenuFlyout>
+                    </Button.Flyout>
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <Border
+            Grid.Row="1"
+            Background="{ThemeResource HairlineBorderBrush}"
+            Visibility="{x:Bind ViewModel.IsChromeVisible, Mode=OneWay}" />
+
+        <!-- Main Workspace: Collapsible Vertical Sidebar + Content Area -->
+        <Grid Grid.Row="2" Background="{ThemeResource ShellBackgroundBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <views:VerticalSidebarView
+                x:Name="SidebarView"
+                Grid.Column="0"
+                Visibility="{x:Bind ViewModel.IsChromeVisible, Mode=OneWay}" />
+
+            <Grid x:Name="ContentHostGrid" Grid.Column="1" Background="{ThemeResource ShellBackgroundBrush}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <!-- Crash Recovery Notice -->
+                <InfoBar
+                    Grid.Row="0"
+                    IsOpen="{x:Bind ViewModel.IsCrashRecoveryBannerOpen, Mode=TwoWay}"
+                    Severity="Informational"
+                    Title="Session recovered"
+                    Message="Previous tabs were restored unloaded to keep startup fast and avoid repeating any page crash." />
+
+                <!-- Subtle Split View Control Strip -->
+                <Border
+                    Grid.Row="1"
+                    Background="{ThemeResource SidebarBackgroundBrush}"
+                    BorderBrush="{ThemeResource HairlineBorderBrush}"
+                    BorderThickness="0,0,0,1"
+                    Padding="10,4"
+                    Visibility="{x:Bind ViewModel.IsSplitViewActive, Mode=OneWay}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button x:Name="FocusPrimaryPaneBtn" Padding="8,3" CornerRadius="4" FontSize="11.5" Click="FocusPrimaryPaneBtn_Click" Content="Left / Primary" />
+                            <Button x:Name="FocusSecondaryPaneBtn" Padding="8,3" CornerRadius="4" FontSize="11.5" Click="FocusSecondaryPaneBtn_Click" Content="Right / Secondary" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                            <Button Padding="8,3" CornerRadius="4" FontSize="11.5" Content="Layout" Command="{x:Bind ViewModel.ToggleSplitOrientationCommand}" />
+                            <Button Padding="8,3" CornerRadius="4" FontSize="11.5" Content="Swap" Command="{x:Bind ViewModel.SwapSplitPanesCommand}" />
+                            <Button Padding="8,3" CornerRadius="4" FontSize="11.5" Content="Exit Split" Command="{x:Bind ViewModel.ExitSplitViewCommand}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- Content Surface (Single or Split 3x3 WebView Grid) -->
+                <Grid Grid.Row="2">
+                    <Grid x:Name="WebViewContainer">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition x:Name="SplitColPrimary" Width="*" />
+                            <ColumnDefinition x:Name="SplitColDivider" Width="0" />
+                            <ColumnDefinition x:Name="SplitColSecondary" Width="0" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition x:Name="SplitRowPrimary" Height="*" />
+                            <RowDefinition x:Name="SplitRowDivider" Height="0" />
+                            <RowDefinition x:Name="SplitRowSecondary" Height="0" />
+                        </Grid.RowDefinitions>
+
+                        <!-- Resizable Split Divider -->
+                        <Border
+                            x:Name="SplitDividerBar"
+                            Background="{ThemeResource HairlineBorderBrush}"
+                            Visibility="Collapsed"
+                            PointerPressed="SplitDividerBar_PointerPressed"
+                            PointerMoved="SplitDividerBar_PointerMoved"
+                            PointerReleased="SplitDividerBar_PointerReleased" />
+                    </Grid>
+
+                    <!-- Lightweight Native Start Page -->
+                    <Grid
+                        x:Name="StartPageOverlay"
+                        Background="{ThemeResource ShellBackgroundBrush}"
+                        Visibility="{x:Bind ViewModel.IsStartPageVisible, Mode=OneWay}">
+                        <StackPanel
+                            MaxWidth="520"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            Spacing="18"
+                            Margin="24,-40,24,0">
+                            <TextBlock
+                                Text="Mew"
+                                FontSize="26"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextPrimaryBrush}"
+                                HorizontalAlignment="Center"
+                                CharacterSpacing="40" />
+                            <TextBlock
+                                Text="Quiet, lightweight browsing for Windows"
+                                FontSize="13"
+                                Foreground="{ThemeResource TextSecondaryBrush}"
+                                HorizontalAlignment="Center" />
+                            <Border
+                                CornerRadius="8"
+                                Background="{ThemeResource SurfaceElevatedBrush}"
+                                BorderBrush="{ThemeResource HairlineBorderBrush}"
+                                BorderThickness="1"
+                                Padding="6,2">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon
+                                        Grid.Column="0"
+                                        Glyph="&#xE721;"
+                                        FontSize="14"
+                                        Margin="10,0,8,0"
+                                        Foreground="{ThemeResource TextMutedBrush}"
+                                        VerticalAlignment="Center" />
+                                    <TextBox
+                                        x:Name="StartSearchBox"
+                                        Grid.Column="1"
+                                        PlaceholderText="Search or enter URL..."
+                                        BorderThickness="0"
+                                        Background="Transparent"
+                                        FontSize="14"
+                                        Padding="4,10"
+                                        KeyDown="StartSearchBox_KeyDown" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Clean Native Error Page Overlay -->
+                    <Grid
+                        x:Name="ErrorOverlay"
+                        Background="{ThemeResource ShellBackgroundBrush}"
+                        Visibility="{x:Bind ViewModel.HasError, Mode=OneWay}">
+                        <StackPanel
+                            MaxWidth="460"
+                            VerticalAlignment="Center"
+                            HorizontalAlignment="Center"
+                            Spacing="12"
+                            Margin="24">
+                            <FontIcon
+                                Glyph="&#xE7BA;"
+                                FontSize="28"
+                                Foreground="{ThemeResource TextSecondaryBrush}"
+                                HorizontalAlignment="Left" />
+                            <TextBlock
+                                Text="{x:Bind ViewModel.ErrorHeadline, Mode=OneWay}"
+                                FontSize="20"
+                                FontWeight="SemiBold"
+                                Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <TextBlock
+                                Text="{x:Bind ViewModel.ErrorDetail, Mode=OneWay}"
+                                FontSize="13"
+                                Foreground="{ThemeResource TextSecondaryBrush}"
+                                TextWrapping="Wrap" />
+                            <TextBlock
+                                Text="{x:Bind ViewModel.ErrorCode, Mode=OneWay}"
+                                FontSize="11"
+                                Foreground="{ThemeResource TextMutedBrush}" />
+                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+                                <Button
+                                    Content="Try Again"
+                                    Command="{x:Bind ViewModel.ReloadOrStopCommand}"
+                                    Style="{StaticResource AccentButtonStyle}" />
+                                <Button
+                                    Content="Start Page"
+                                    Click="MenuStartPage_Click" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- Distraction-free Reader Mode Overlay -->
+                    <Grid
+                        x:Name="ReaderOverlay"
+                        Background="{ThemeResource ShellBackgroundBrush}"
+                        Visibility="{x:Bind ViewModel.IsReaderModeOpen, Mode=OneWay}">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <Border
+                            Grid.Row="0"
+                            Background="{ThemeResource SidebarBackgroundBrush}"
+                            BorderBrush="{ThemeResource HairlineBorderBrush}"
+                            BorderThickness="0,0,0,1"
+                            Padding="16,6">
+                            <Grid MaxWidth="680">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="Reader Mode" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                    <Button Content="A-" FontSize="12" Padding="8,4" Command="{x:Bind ViewModel.DecreaseReaderFontCommand}" />
+                                    <Button Content="A+" FontSize="12" Padding="8,4" Command="{x:Bind ViewModel.IncreaseReaderFontCommand}" />
+                                    <Button Content="Theme" FontSize="12" Padding="8,4" Command="{x:Bind ViewModel.ToggleReaderThemeCommand}" />
+                                    <Button Content="Exit Reader" FontSize="12" Padding="8,4" Command="{x:Bind ViewModel.ToggleReaderModeCommand}" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Grid x:Name="ReaderWebViewSlot" Grid.Row="1" />
+                    </Grid>
+
+                    <!-- Floating Find in Page Bar -->
+                    <Border
+                        x:Name="FindBarBorder"
+                        HorizontalAlignment="Right"
+                        VerticalAlignment="Top"
+                        Margin="0,12,16,0"
+                        Padding="10,6"
+                        CornerRadius="8"
+                        Background="{ThemeResource SurfaceElevatedBrush}"
+                        BorderBrush="{ThemeResource HairlineBorderBrush}"
+                        BorderThickness="1"
+                        Visibility="{x:Bind ViewModel.IsFindBarOpen, Mode=OneWay}">
+                        <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <TextBox
+                                x:Name="FindTextBox"
+                                Width="200"
+                                PlaceholderText="Find in page..."
+                                Text="{x:Bind ViewModel.FindQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                KeyDown="FindTextBox_KeyDown" />
+                            <TextBlock
+                                Text="{x:Bind ViewModel.FindStatusText, Mode=OneWay}"
+                                FontSize="11.5"
+                                Foreground="{ThemeResource TextSecondaryBrush}"
+                                VerticalAlignment="Center"
+                                MinWidth="40" />
+                            <Button Style="{StaticResource ToolbarIconButtonStyle}" Command="{x:Bind ViewModel.FindPreviousCommand}" ToolTipService.ToolTip="Previous">
+                                <FontIcon Glyph="&#xE70E;" FontSize="11" />
+                            </Button>
+                            <Button Style="{StaticResource ToolbarIconButtonStyle}" Command="{x:Bind ViewModel.FindNextCommand}" ToolTipService.ToolTip="Next">
+                                <FontIcon Glyph="&#xE70D;" FontSize="11" />
+                            </Button>
+                            <Button Style="{StaticResource ToolbarIconButtonStyle}" Command="{x:Bind ViewModel.CloseFindBarCommand}" ToolTipService.ToolTip="Close (Esc)">
+                                <FontIcon Glyph="&#xE711;" FontSize="11" />
+                            </Button>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Omnibox Suggestions Dropdown -->
+                    <Border
+                        x:Name="SuggestionsOverlay"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Top"
+                        Width="600"
+                        MaxHeight="320"
+                        Margin="0,4,0,0"
+                        CornerRadius="8"
+                        Background="{ThemeResource SurfaceElevatedBrush}"
+                        BorderBrush="{ThemeResource HairlineBorderBrush}"
+                        BorderThickness="1"
+                        Visibility="{x:Bind ViewModel.IsSuggestionsOpen, Mode=OneWay}">
+                        <ListView
+                            x:Name="SuggestionsList"
+                            ItemsSource="{x:Bind ViewModel.Suggestions}"
+                            SelectionMode="Single"
+                            IsItemClickEnabled="True"
+                            ItemClick="SuggestionsList_ItemClick">
+                            <ListView.ItemTemplate>
+                                <DataTemplate x:DataType="nav:OmniboxSuggestion">
+                                    <Grid Padding="10,6" ColumnSpacing="10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" Spacing="1">
+                                            <TextBlock Text="{x:Bind Title}" FontSize="13" Foreground="{ThemeResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="{x:Bind Url}" FontSize="11" Foreground="{ThemeResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{x:Bind Subtitle}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </Border>
+                </Grid>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

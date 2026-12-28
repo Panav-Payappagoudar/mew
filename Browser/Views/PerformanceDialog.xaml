@@ -1,0 +1,66 @@
+<ContentDialog
+    x:Class="Browser.Views.PerformanceDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Title="Performance &amp; Memory"
+    PrimaryButtonText="Close"
+    DefaultButton="Primary">
+
+    <StackPanel Spacing="14" MinWidth="460" Padding="0,4,0,0">
+        <!-- Aggregate summary -->
+        <Grid ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border Grid.Column="0" Padding="10" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                <StackPanel Spacing="2">
+                    <TextBlock Text="App Process" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
+                    <TextBlock x:Name="AppMemoryText" Text="0 MB" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                    <TextBlock x:Name="AppWsText" Text="WS: 0 MB" FontSize="11" Foreground="{ThemeResource TextMutedBrush}" />
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Column="1" Padding="10" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                <StackPanel Spacing="2">
+                    <TextBlock Text="WebView2 Engine" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
+                    <TextBlock x:Name="WebViewMemoryText" Text="0 MB" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                    <TextBlock x:Name="WebViewProcCountText" Text="0 processes" FontSize="11" Foreground="{ThemeResource TextMutedBrush}" />
+                </StackPanel>
+            </Border>
+
+            <Border Grid.Column="2" Padding="10" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                <StackPanel Spacing="2">
+                    <TextBlock Text="Total Browser" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
+                    <TextBlock x:Name="TotalMemoryText" Text="0 MB" FontSize="16" FontWeight="SemiBold" Foreground="{ThemeResource AccentBrush}" />
+                    <TextBlock x:Name="TabsBreakdownText" Text="0 tabs" FontSize="11" Foreground="{ThemeResource TextMutedBrush}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Role Breakdown -->
+        <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+            <StackPanel Spacing="6">
+                <TextBlock Text="Process Breakdown (Private Commit)" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                <TextBlock x:Name="BreakdownBrowserText" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                <TextBlock x:Name="BreakdownRendererText" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                <TextBlock x:Name="BreakdownGpuText" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                <TextBlock x:Name="BreakdownUtilityText" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Tab Lifecycle Controls -->
+        <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button x:Name="SuspendNowButton" Content="Suspend Background Tabs" Click="SuspendNowButton_Click" />
+            <Button x:Name="DiscardNowButton" Content="Release Inactive WebViews" Click="DiscardNowButton_Click" />
+            <Button x:Name="RefreshButton" Content="Refresh" Click="RefreshButton_Click" />
+        </StackPanel>
+
+        <TextBlock x:Name="ActionStatusText" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" />
+    </StackPanel>
+</ContentDialog>

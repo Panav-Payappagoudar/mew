@@ -1,0 +1,162 @@
+using System;
+using Microsoft.Data.Sqlite;
+
+namespace Browser.Core.Storage;
+
+public sealed class SqliteDatabase
+{
+    private readonly string _connectionString;
+    private bool _initialized;
+    private readonly object _initLock = new();
+
+    public SqliteDatabase(string databasePath)
+    {
+        var builder = new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Shared
+        };
+        _connectionString = builder.ToString();
+    }
+
+    public SqliteConnection CreateConnection()
+    {
+        EnsureSchema();
+        var conn = new SqliteConnection(_connectionString);
+        conn.Open();
+        using var pragma = conn.CreateCommand();
+        pragma.CommandText = "PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;";
+        pragma.ExecuteNonQuery();
+        return conn;
+    }
+
+    public void EnsureSchema()
+    {
+        if (_initialized)
+        {
+            return;
+        }
+
+        lock (_initLock)
+        {
+            if (_initialized)
+            {
+                return;
+            }
+
+            using var conn = new SqliteConnection(_connectionString);
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText =
+                """
+                PRAGMA journal_mode = WAL;
+                PRAGMA synchronous = NORMAL;
+                PRAGMA foreign_keys = ON;
+
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS spaces (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    accent_hex TEXT NOT NULL,
+                    icon_glyph TEXT NOT NULL,
+                    order_index INTEGER NOT NULL,
+                    active_tab_id TEXT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS tab_groups (
+                    id TEXT PRIMARY KEY,
+                    space_id TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    color_hex TEXT NOT NULL,
+                    is_collapsed INTEGER NOT NULL DEFAULT 0,
+                    order_index INTEGER NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS session_tabs (
+                    id TEXT PRIMARY KEY,
+                    space_id TEXT NOT NULL,
+                    group_id TEXT NULL,
+                    title TEXT NOT NULL,
+                    url TEXT NOT NULL,
+                    favicon_url TEXT NULL,
+                    is_pinned INTEGER NOT NULL DEFAULT 0,
+                    zoom_factor REAL NOT NULL DEFAULT 1.0,
+                    saved_scroll_y REAL NOT NULL DEFAULT 0.0,
+                    order_index INTEGER NOT NULL,
+                    last_activated_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS bookmarks (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    url TEXT NOT NULL UNIQUE,
+                    folder TEXT NOT NULL DEFAULT 'Bookmarks',
+                    favicon_url TEXT NULL,
+                    created_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    url TEXT NOT NULL UNIQUE,
+                    title TEXT NOT NULL,
+                    visit_count INTEGER NOT NULL DEFAULT 1,
+                    last_visited_utc TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_history_last_visited ON history(last_visited_utc DESC);
+
+                CREATE TABLE IF NOT EXISTS downloads (
+                    id TEXT PRIMARY KEY,
+                    url TEXT NOT NULL,
+                    file_name TEXT NOT NULL,
+                    file_path TEXT NOT NULL,
+                    total_bytes INTEGER NOT NULL DEFAULT 0,
+                    received_bytes INTEGER NOT NULL DEFAULT 0,
+                    state TEXT NOT NULL,
+                    started_utc TEXT NOT NULL,
+                    completed_utc TEXT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS closed_tabs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    url TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    favicon_url TEXT NULL,
+                    space_id TEXT NOT NULL,
+                    group_id TEXT NULL,
+                    was_pinned INTEGER NOT NULL DEFAULT 0,
+                    closed_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS adblock_allowlist (
+                    domain TEXT PRIMARY KEY,
+                    added_utc TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS adblock_filter_lists (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    source_url TEXT NOT NULL,
+                    is_enabled INTEGER NOT NULL DEFAULT 1,
+                    rule_count INTEGER NOT NULL DEFAULT 0,
+                    last_updated_utc TEXT NULL,
+                    cached_rules TEXT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS site_permissions (
+                    origin TEXT NOT NULL,
+                    permission_kind TEXT NOT NULL,
+                    decision TEXT NOT NULL,
+                    updated_utc TEXT NOT NULL,
+                    PRIMARY KEY (origin, permission_kind)
+                );
+                """;
+            cmd.ExecuteNonQuery();
+            _initialized = true;
+        }
+    }
+}
