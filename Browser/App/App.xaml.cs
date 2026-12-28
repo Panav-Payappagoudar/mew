@@ -64,6 +64,8 @@ public partial class App : Application
             }
         };
         _mainWindow.Activate();
+        _ = _mainWindow.ViewModel.Sidebar.PreloadDiskFaviconsAsync();
+        _mainWindow.ViewModel.RefreshQuickPins();
 
         var activationMs = _startupStopwatch.ElapsedMilliseconds;
         var logger = _serviceProvider.GetRequiredService<ILogger<App>>();
@@ -82,6 +84,24 @@ public partial class App : Application
                 activationMs,
                 outPath);
         }
+        else
+        {
+            var launchTarget = cmdArgs.Skip(1).FirstOrDefault(a =>
+                !a.StartsWith("--", StringComparison.Ordinal) &&
+                (Uri.TryCreate(a, UriKind.Absolute, out _) || File.Exists(a)));
+
+            if (!string.IsNullOrWhiteSpace(launchTarget))
+            {
+                var uriTarget = File.Exists(launchTarget)
+                    ? new Uri(Path.GetFullPath(launchTarget)).AbsoluteUri
+                    : launchTarget;
+                if (_mainWindow.ViewModel.TabManager.ActiveTab is { IsBlankStartPage: false })
+                {
+                    _mainWindow.ViewModel.TabManager.CreateTab(url: uriTarget, title: uriTarget, activate: true);
+                }
+                await _mainWindow.ViewModel.SubmitAddressAsync(uriTarget);
+            }
+        }
     }
 
     public MainWindow CreateBrowserWindow(bool isPrivateWindow, bool wasCrashRecovered = false)
@@ -90,6 +110,11 @@ public partial class App : Application
         var settings = sp.GetRequiredService<BrowserSettings>();
         var bookmarks = sp.GetRequiredService<BookmarkStore>();
         var history = sp.GetRequiredService<HistoryStore>();
+        var faviconCache = sp.GetRequiredService<FaviconCacheService>();
+        var downloadManager = sp.GetRequiredService<DownloadManagerService>();
+        var filterEngine = sp.GetRequiredService<FilterEngine>();
+        var adBlockStore = sp.GetRequiredService<AdBlockStore>();
+        var permissionStore = sp.GetRequiredService<SitePermissionStore>();
 
         WindowSessionContext ctx;
         if (isPrivateWindow)
@@ -97,7 +122,7 @@ public partial class App : Application
             var privTabs = new TabManager();
             var privSpaces = new WorkspaceManager(privTabs);
             var privSplit = new SplitViewState();
-            ctx = new WindowSessionContext(true, false, settings, bookmarks, history, privTabs, privSpaces, privSplit, null);
+            ctx = new WindowSessionContext(true, false, settings, bookmarks, history, privTabs, privSpaces, privSplit, faviconCache, downloadManager, null);
         }
         else
         {
@@ -110,27 +135,36 @@ public partial class App : Application
                 sp.GetRequiredService<ITabManager>(),
                 sp.GetRequiredService<WorkspaceManager>(),
                 sp.GetRequiredService<SplitViewState>(),
+                faviconCache,
+                downloadManager,
                 sp.GetRequiredService<SessionPersistenceService>());
         }
 
-        var vm = new MainWindowViewModel(settings, bookmarks, ctx);
+        var vm = new MainWindowViewModel(
+            settings,
+            bookmarks,
+            history,
+            filterEngine,
+            adBlockStore,
+            permissionStore,
+            ctx);
         var window = new MainWindow(
             ctx,
             vm,
             sp.GetRequiredService<IWebView2EnvironmentService>(),
-            sp.GetRequiredService<FaviconCacheService>(),
+            faviconCache,
             new ProcessMemoryProfiler(sp.GetRequiredService<IWebView2EnvironmentService>(), ctx.TabManager),
             settings,
             sp.GetRequiredService<SettingsStore>(),
             history,
             bookmarks,
-            sp.GetRequiredService<FilterEngine>(),
+            filterEngine,
             sp.GetRequiredService<FilterListUpdater>(),
-            sp.GetRequiredService<AdBlockStore>(),
-            sp.GetRequiredService<SitePermissionStore>(),
+            adBlockStore,
+            permissionStore,
             sp.GetRequiredService<WebResourceBlockerService>(),
             sp.GetRequiredService<PrivacyService>(),
-            sp.GetRequiredService<DownloadManagerService>(),
+            downloadManager,
             () => OpenNewPrivateWindow(),
             sp.GetRequiredService<ILoggerFactory>());
 

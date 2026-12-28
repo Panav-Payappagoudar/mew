@@ -1,22 +1,38 @@
 using System;
+using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
 using System.Threading.Tasks;
 using Browser.BrowserEngine;
+using Browser.Core.AdBlocking;
 using Browser.Core.Core;
 using Browser.Core.Navigation;
 using Browser.Core.Storage;
 using Browser.Core.Tabs;
+using Browser.Core.Workspaces;
 using Browser.Services;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 
 namespace Browser.ViewModels;
 
+public sealed record QuickPinItem(string Title, string Subtitle, string Url, string InitialGlyph);
+
+public sealed record CommandPaletteEntry(
+    string Title,
+    string Subtitle,
+    string ShortcutHint,
+    Action Execute);
+
 public sealed partial class MainWindowViewModel : ObservableObject
 {
     private readonly BrowserSettings _settings;
     private readonly BookmarkStore _bookmarks;
+    private readonly HistoryStore _history;
+    private readonly FilterEngine _filterEngine;
+    private readonly AdBlockStore _adBlockStore;
+    private readonly SitePermissionStore _permissionStore;
+    private readonly WorkspaceManager _workspaceManager;
     private readonly OmniboxSuggestionService _suggestionsService;
 
     public bool IsPrivateWindow { get; }
@@ -24,6 +40,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public SidebarViewModel Sidebar { get; }
     public SplitViewState SplitView { get; }
     public ObservableCollection<OmniboxSuggestion> Suggestions { get; } = [];
+    public ObservableCollection<QuickPinItem> QuickPins { get; } = [];
+    public ObservableCollection<CommandPaletteEntry> PaletteItems { get; } = [];
 
     [ObservableProperty]
     public partial string AddressText { get; set; } = string.Empty;
@@ -80,7 +98,53 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public partial bool IsSuggestionsOpen { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSplitPrimaryFocused))]
+    [NotifyPropertyChangedFor(nameof(IsSplitSecondaryFocused))]
     public partial bool IsSplitViewActive { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSplitPrimaryFocused))]
+    public partial bool IsPrimaryPaneFocused { get; set; } = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSplitSecondaryFocused))]
+    public partial bool IsSecondaryPaneFocused { get; set; }
+
+    public bool IsSplitPrimaryFocused => IsSplitViewActive && IsPrimaryPaneFocused;
+    public bool IsSplitSecondaryFocused => IsSplitViewActive && IsSecondaryPaneFocused;
+
+    [ObservableProperty]
+    public partial bool HasQuickPins { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsCommandPaletteOpen { get; set; }
+
+    [ObservableProperty]
+    public partial string CommandPaletteQuery { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasActiveSiteHost { get; set; }
+
+    [ObservableProperty]
+    public partial string SiteHostLabel { get; set; } = "Mew Start Page";
+
+    [ObservableProperty]
+    public partial string SiteSecurityLabel { get; set; } = "Local native view";
+
+    [ObservableProperty]
+    public partial bool IsCurrentSiteSecure { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsCurrentSiteAllowlisted { get; set; }
+
+    [ObservableProperty]
+    public partial string SiteAllowlistButtonText { get; set; } = "Pause blocking on this site";
+
+    [ObservableProperty]
+    public partial string SiteShieldSummary { get; set; } = "Ad & tracker blocking active";
+
+    [ObservableProperty]
+    public partial string SitePermissionsSummary { get; set; } = "Permissions: Default (prompt on request)";
 
     [ObservableProperty]
     public partial bool IsFindBarOpen { get; set; }
@@ -140,14 +204,25 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public event Action? OpenPrivacyDialogRequested;
     public event Action? OpenSettingsDialogRequested;
     public event Action? NewPrivateWindowRequested;
+    public event Action? FocusAddressBarRequested;
+    public event Action? OpenCommandPaletteRequested;
 
     public MainWindowViewModel(
         BrowserSettings settings,
         BookmarkStore bookmarks,
+        HistoryStore history,
+        FilterEngine filterEngine,
+        AdBlockStore adBlockStore,
+        SitePermissionStore permissionStore,
         WindowSessionContext sessionContext)
     {
         _settings = settings;
         _bookmarks = bookmarks;
+        _history = history;
+        _filterEngine = filterEngine;
+        _adBlockStore = adBlockStore;
+        _permissionStore = permissionStore;
+        _workspaceManager = sessionContext.WorkspaceManager;
         _suggestionsService = sessionContext.Suggestions;
         IsPrivateWindow = sessionContext.IsPrivateWindow;
         IsCrashRecoveryBannerOpen = sessionContext.WasCrashRecovered;
@@ -160,6 +235,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         SplitView.Changed += () =>
         {
             IsSplitViewActive = SplitView.IsEnabled;
+            IsPrimaryPaneFocused = !SplitView.IsEnabled || SplitView.FocusedPane == SplitPaneFocus.Primary;
+            IsSecondaryPaneFocused = SplitView.IsEnabled && SplitView.FocusedPane == SplitPaneFocus.Secondary;
             SplitLayoutChanged?.Invoke();
         };
 
@@ -171,6 +248,8 @@ public sealed partial class MainWindowViewModel : ObservableObject
         {
             Sidebar.RefreshFromManager();
         }
+
+        RefreshQuickPins();
     }
 
     [RelayCommand]
@@ -325,8 +404,188 @@ public sealed partial class MainWindowViewModel : ObservableObject
             _bookmarks.Upsert(tab.Title, tab.Url, "Bookmarks", tab.FaviconUrl);
             IsCurrentPageBookmarked = true;
         }
-
         OnPropertyChanged(nameof(BookmarkStarGlyph));
+        RefreshQuickPins();
+    }
+
+    [RelayCommand]
+    private void OpenCommandPalette()
+    {
+        IsSuggestionsOpen = false;
+        CommandPaletteQuery = string.Empty;
+        RefreshCommandPalette(string.Empty);
+        IsCommandPaletteOpen = true;
+        OpenCommandPaletteRequested?.Invoke();
+    }
+
+    [RelayCommand]
+    private void CloseCommandPalette()
+    {
+        IsCommandPaletteOpen = false;
+        CommandPaletteQuery = string.Empty;
+    }
+
+    [RelayCommand]
+    private void ToggleCurrentSiteAllowlist()
+    {
+        if (!HasActiveSiteHost || string.IsNullOrWhiteSpace(SiteHostLabel))
+        {
+            return;
+        }
+
+        if (IsCurrentSiteAllowlisted)
+        {
+            _adBlockStore.RemoveFromAllowlist(SiteHostLabel);
+        }
+        else
+        {
+            _adBlockStore.AddToAllowlist(SiteHostLabel);
+        }
+
+        _filterEngine.SetAllowlist(_adBlockStore.GetAllowlist());
+        if (FocusedTargetTab is { } tab)
+        {
+            RefreshSiteShieldState(tab, null);
+            ReloadRequested?.Invoke(tab.Id);
+        }
+    }
+
+    partial void OnCommandPaletteQueryChanged(string value)
+    {
+        if (IsCommandPaletteOpen)
+        {
+            RefreshCommandPalette(value);
+        }
+    }
+
+    public void ExecutePaletteEntry(CommandPaletteEntry entry)
+    {
+        CloseCommandPalette();
+        entry.Execute();
+    }
+
+    public void RefreshQuickPins()
+    {
+        QuickPins.Clear();
+        var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        void TryAddPin(string title, string url)
+        {
+            if (QuickPins.Count >= 5 || string.IsNullOrWhiteSpace(url) || !seenUrls.Add(url))
+            {
+                return;
+            }
+
+            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                return;
+            }
+
+            var host = uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
+                ? uri.Host[4..]
+                : uri.Host;
+            var cleanTitle = string.IsNullOrWhiteSpace(title) || string.Equals(title, url, StringComparison.OrdinalIgnoreCase)
+                ? host
+                : title.Trim();
+            var glyph = string.IsNullOrWhiteSpace(cleanTitle) ? "M" : cleanTitle[..1].ToUpperInvariant();
+            QuickPins.Add(new QuickPinItem(cleanTitle, host, url, glyph));
+        }
+
+        foreach (var bm in _bookmarks.GetAll().Take(4))
+        {
+            TryAddPin(bm.Title, bm.Url);
+        }
+
+        if (QuickPins.Count < 5)
+        {
+            foreach (var hist in _history.Search(null, 20)
+                .OrderByDescending(h => h.VisitCount)
+                .ThenByDescending(h => h.LastVisitedUtc))
+            {
+                TryAddPin(hist.Title, hist.Url);
+                if (QuickPins.Count >= 5) break;
+            }
+        }
+
+        HasQuickPins = QuickPins.Count > 0;
+    }
+
+    public void RefreshCommandPalette(string query)
+    {
+        var q = query?.Trim() ?? string.Empty;
+        var candidates = new List<CommandPaletteEntry>
+        {
+            new("New Tab", "Open a blank tab", "Ctrl+T", () => OpenNewTab()),
+            new("New Private Window", "Isolated ephemeral browsing window", "Ctrl+Shift+N", () => OpenNewPrivateWindow()),
+            new("Duplicate Tab", "Open copy of active tab", "Ctrl+Shift+D", () => DuplicateActiveTab()),
+            new("Reopen Closed Tab", "Restore recently closed tab", "Ctrl+Shift+T", () => ReopenClosedTab()),
+            new("Close Current Tab", "Close focused tab", "Ctrl+W", () => CloseActiveTab()),
+            new("Toggle Vertical Sidebar", "Expand or collapse sidebar", "Ctrl+B", () => Sidebar.ToggleExpandedCommand.Execute(null)),
+            new("Toggle Split View", "Browse two pages side-by-side", "Ctrl+\\", () => ToggleSplitWithNewTab()),
+            new("Reader Mode", "Clean article view on current page", "Ctrl+Alt+R", () => _ = ToggleReaderModeRequested?.Invoke()),
+            new("Find in Page", "Search text inside current page", "Ctrl+F", () => OpenFindBar()),
+            new("Focus Address Bar", "Edit URL or search web", "Ctrl+L", () => FocusAddressBarRequested?.Invoke()),
+            new("Bookmarks", "Browse saved bookmarks", "Ctrl+Shift+O", () => Sidebar.OpenBookmarksCommand.Execute(null)),
+            new("History", "View browsing history", "Ctrl+H", () => Sidebar.OpenHistoryCommand.Execute(null)),
+            new("Downloads", "View downloaded files", "Ctrl+J", () => Sidebar.OpenDownloadsCommand.Execute(null)),
+            new("Performance & Memory", "Inspect live WebView2 memory usage", "", () => Sidebar.OpenPerformanceDialogCommand.Execute(null)),
+            new("Privacy & Ad Blocking", "Manage rules, allowlist & site data", "", () => OpenPrivacyDialog()),
+            new("Settings & Updates", "Configure browser preferences & check updates", "Ctrl+,", () => OpenSettingsDialog()),
+        };
+
+        if (HasActiveSiteHost)
+        {
+            candidates.Add(new CommandPaletteEntry(
+                SiteAllowlistButtonText,
+                $"Site Shield · {SiteHostLabel}",
+                "",
+                ToggleCurrentSiteAllowlist));
+        }
+
+        foreach (var tab in TabManager.Tabs)
+        {
+            var captured = tab;
+            var label = string.IsNullOrWhiteSpace(tab.Title) ? "New Tab" : tab.Title;
+            var sub = tab.IsBlankStartPage ? "Open Tab · Start Page" : $"Switch to Tab · {AddressInputParser.FormatDisplayUrl(tab.Url)}";
+            candidates.Add(new CommandPaletteEntry(label, sub, "Tab", () =>
+            {
+                if (captured.SpaceId != TabManager.ActiveSpaceId)
+                {
+                    _workspaceManager.SwitchSpace(captured.SpaceId);
+                }
+                TabManager.SelectTab(captured.Id);
+            }));
+        }
+
+        if (!string.IsNullOrEmpty(q))
+        {
+            foreach (var bm in _bookmarks.GetAll(q).Take(5))
+            {
+                var u = bm.Url;
+                candidates.Add(new CommandPaletteEntry(bm.Title, $"Bookmark · {u}", "Open", () => _ = SubmitAddressAsync(u)));
+            }
+
+            foreach (var hist in _history.Search(q, 5))
+            {
+                var u = hist.Url;
+                candidates.Add(new CommandPaletteEntry(hist.Title, $"History · {u}", "Open", () => _ = SubmitAddressAsync(u)));
+            }
+        }
+
+        var filtered = string.IsNullOrEmpty(q)
+            ? candidates.Take(14)
+            : candidates
+                .Where(c => c.Title.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                            c.Subtitle.Contains(q, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(c => c.Title.StartsWith(q, StringComparison.OrdinalIgnoreCase))
+                .Take(14);
+
+        PaletteItems.Clear();
+        foreach (var item in filtered)
+        {
+            PaletteItems.Add(item);
+        }
     }
 
     [RelayCommand]
@@ -478,11 +737,19 @@ public sealed partial class MainWindowViewModel : ObservableObject
         CanShowPageTools = false;
         IsCurrentPageBookmarked = false;
         OnPropertyChanged(nameof(BookmarkStarGlyph));
+        RefreshSiteShieldState(FocusedTargetTab, null);
+        RefreshQuickPins();
     }
 
     public void SyncFromActiveTab(BrowserTabModel tab, WebView2TabHost? host, bool isAddressBarFocused)
     {
-        IsStartPageVisible = !SplitView.IsEnabled && tab.IsBlankStartPage;
+        bool showStart = !SplitView.IsEnabled && tab.IsBlankStartPage;
+        if (showStart && !IsStartPageVisible)
+        {
+            RefreshQuickPins();
+        }
+
+        IsStartPageVisible = showStart;
         IsLoading = tab.IsLoading;
         CanGoBack = tab.CanGoBack;
         CanGoForward = tab.CanGoForward;
@@ -493,6 +760,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ShowBlockedCountBadge = BlockedCount > 0;
         OnPropertyChanged(nameof(BookmarkStarGlyph));
         UpdateZoomIndicator(tab.ZoomFactor);
+        RefreshSiteShieldState(tab, host);
 
         if (!isAddressBarFocused)
         {
@@ -544,5 +812,54 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         ZoomDisplay = $"{Math.Round(zoom * 100)}%";
         ShowZoomBadge = Math.Abs(zoom - 1.0) > 0.01;
+    }
+
+    public void RefreshSiteShieldState(BrowserTabModel? tab, WebView2TabHost? host)
+    {
+        var rawUrl = host?.CurrentUrl;
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            rawUrl = tab?.Url;
+        }
+
+        if (tab is null || tab.IsBlankStartPage || string.IsNullOrWhiteSpace(rawUrl) ||
+            !Uri.TryCreate(rawUrl, UriKind.Absolute, out var uri) || string.IsNullOrWhiteSpace(uri.Host))
+        {
+            HasActiveSiteHost = false;
+            IsCurrentSiteSecure = false;
+            IsCurrentSiteAllowlisted = false;
+            SiteHostLabel = "Mew Start Page";
+            SiteSecurityLabel = "Local native view";
+            SiteAllowlistButtonText = "Pause blocking on this site";
+            SiteShieldSummary = "Ad & tracker blocking is enabled globally.";
+            SitePermissionsSummary = "Permissions: Default (prompt on request)";
+            return;
+        }
+
+        HasActiveSiteHost = true;
+        SiteHostLabel = uri.Host;
+        IsCurrentSiteSecure = uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase);
+        SiteSecurityLabel = IsCurrentSiteSecure
+            ? "Connection is encrypted (HTTPS)"
+            : $"Unencrypted ({uri.Scheme.ToUpperInvariant()})";
+        IsCurrentSiteAllowlisted = _filterEngine.IsSiteAllowlisted(uri.Host);
+        SiteAllowlistButtonText = IsCurrentSiteAllowlisted
+            ? "Resume blocking on this site"
+            : "Pause blocking on this site";
+
+        int blocked = host?.BlockedRequestCount ?? 0;
+        SiteShieldSummary = IsCurrentSiteAllowlisted
+            ? "Blocking is paused for this site."
+            : blocked == 0
+                ? "0 trackers blocked on this page."
+                : $"{blocked} request{(blocked == 1 ? "" : "s")} blocked on this page.";
+
+        var origin = $"{uri.Scheme}://{uri.Authority}";
+        var perms = _permissionStore.GetAll()
+            .Where(p => string.Equals(p.Origin, origin, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        SitePermissionsSummary = perms.Count == 0
+            ? "Permissions: Default (prompt on request)"
+            : "Permissions: " + string.Join(", ", perms.Select(p => $"{p.PermissionKind}={p.Decision}"));
     }
 }

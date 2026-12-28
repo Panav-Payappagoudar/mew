@@ -17,6 +17,22 @@ public sealed class WebResourceBlockerService
         _settings = settings;
     }
 
+    public string GetCosmeticHideCss(string? documentUrl)
+    {
+        if (!_settings.AdBlockingEnabled || string.IsNullOrWhiteSpace(documentUrl))
+        {
+            return string.Empty;
+        }
+
+        if (!Uri.TryCreate(documentUrl, UriKind.Absolute, out var uri) ||
+            uri.Scheme is not ("http" or "https"))
+        {
+            return string.Empty;
+        }
+
+        return _engine.BuildCosmeticHideCssForHost(uri.Host);
+    }
+
     public IDisposable AttachToWebView(
         CoreWebView2 core,
         Func<string?> currentDocumentUrlProvider,

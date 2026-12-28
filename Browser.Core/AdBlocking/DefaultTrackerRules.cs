@@ -61,6 +61,9 @@ public static class DefaultTrackerRules
         "||tpc.googlesyndication.com^",
         "||static.ads-twitter.com^",
         "||tracking.epicgames.com^",
-        "||sb.scorecardresearch.com^"
+        "||sb.scorecardresearch.com^",
+        "##.adsbygoogle",
+        "##ins.adsbygoogle",
+        "##[data-ad-slot]"
     ];
 }

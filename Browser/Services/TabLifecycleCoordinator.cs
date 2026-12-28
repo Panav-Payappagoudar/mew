@@ -129,6 +129,7 @@ public sealed class TabLifecycleCoordinator : IDisposable
                         if (await host.TrySuspendAsync())
                         {
                             tab.LifecycleState = TabLifecycleState.Suspended;
+                            await ApplyEcoQoSForUrlAsync(host, tab.Url, enable: true);
                             _logger.LogInformation("Auto-suspended tab {Title} ({Reason})", tab.Title, rec.Reason);
                             changed = true;
                         }
@@ -182,6 +183,7 @@ public sealed class TabLifecycleCoordinator : IDisposable
             if (await host.TrySuspendAsync())
             {
                 tab.LifecycleState = TabLifecycleState.Suspended;
+                await ApplyEcoQoSForUrlAsync(host, tab.Url, enable: true);
                 count++;
             }
         }
@@ -240,7 +242,57 @@ public sealed class TabLifecycleCoordinator : IDisposable
             await host.TrySuspendAsync())
         {
             tab.LifecycleState = TabLifecycleState.Suspended;
+            await ApplyEcoQoSForUrlAsync(host, tab.Url, enable: true);
             _stateRefreshedCallback?.Invoke();
+        }
+    }
+
+    public async Task RestoreNormalPowerForTabAsync(WebView2TabHost host, string? url)
+        => await ApplyEcoQoSForUrlAsync(host, url, enable: false);
+
+    private async Task ApplyEcoQoSForUrlAsync(WebView2TabHost host, string? url, bool enable)
+    {
+        if (host.Core?.Environment is not { } env ||
+            !Uri.TryCreate(url, UriKind.Absolute, out var tabUri) ||
+            string.IsNullOrEmpty(tabUri.Host))
+        {
+            return;
+        }
+
+        try
+        {
+            var visible = _visibleTabsProvider?.Invoke() ?? new HashSet<Guid>();
+            var activeHosts = _tabManager.Tabs
+                .Where(t => visible.Contains(t.Id) && Uri.TryCreate(t.Url, UriKind.Absolute, out _))
+                .Select(t => new Uri(t.Url).Host)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+            // Never EcoQoS-throttle a renderer if an active visible tab shares the same host
+            if (enable && activeHosts.Contains(tabUri.Host))
+            {
+                return;
+            }
+
+            var extended = await env.GetProcessExtendedInfosAsync();
+            foreach (var ext in extended)
+            {
+                if (ext.ProcessInfo.Kind != Microsoft.Web.WebView2.Core.CoreWebView2ProcessKind.Renderer)
+                {
+                    continue;
+                }
+
+                bool ownsFrame = ext.AssociatedFrameInfos?.Any(f =>
+                    Uri.TryCreate(f.Source, UriKind.Absolute, out var fu) &&
+                    string.Equals(fu.Host, tabUri.Host, StringComparison.OrdinalIgnoreCase)) ?? false;
+
+                if (ownsFrame)
+                {
+                    ProcessPowerHelper.SetEcoQoS((int)ext.ProcessInfo.ProcessId, enable);
+                }
+            }
+        }
+        catch
+        {
         }
     }
 

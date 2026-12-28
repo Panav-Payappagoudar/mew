@@ -4,6 +4,7 @@ using Browser.Core.Navigation;
 using Browser.Core.Storage;
 using Browser.Core.Tabs;
 using Browser.Core.Workspaces;
+using Browser.Downloads;
 using Browser.ViewModels;
 
 namespace Browser.Services;
@@ -29,6 +30,8 @@ public sealed class WindowSessionContext
         ITabManager tabManager,
         WorkspaceManager workspaceManager,
         SplitViewState splitView,
+        FaviconCacheService faviconCache,
+        DownloadManagerService downloadManager,
         SessionPersistenceService? sessionPersistence = null)
     {
         IsPrivateWindow = isPrivateWindow;
@@ -37,7 +40,7 @@ public sealed class WindowSessionContext
         WorkspaceManager = workspaceManager;
         SplitView = splitView;
         SessionPersistence = sessionPersistence;
-        Sidebar = new SidebarViewModel(tabManager, workspaceManager, settings);
+        Sidebar = new SidebarViewModel(tabManager, workspaceManager, settings, faviconCache, downloadManager);
         Suggestions = new OmniboxSuggestionService(tabManager, bookmarks, history);
     }
 }

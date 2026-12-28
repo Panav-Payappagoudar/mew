@@ -1,5 +1,5 @@
 #define MyAppName "Mew Browser"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Mew Project"
 #define MyAppExeName "MewBrowser.exe"
 #define PublishDir "..\artifacts\publish\win-x64"
@@ -38,6 +38,20 @@ Source: "{#PublishDir}\*"; DestDir: "{app}"; Excludes: "*.pdb"; Flags: ignorever
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Registry]
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\MewBrowser"; ValueType: string; ValueName: ""; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\MewBrowser\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\MewBrowser\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Quiet, lightweight native Windows web browser"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\MewBrowser\Capabilities\URLAssociations"; ValueType: string; ValueName: "http"; ValueData: "MewBrowserHTML"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\MewBrowser\Capabilities\URLAssociations"; ValueType: string; ValueName: "https"; ValueData: "MewBrowserHTML"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\MewBrowser\Capabilities\FileAssociations"; ValueType: string; ValueName: ".htm"; ValueData: "MewBrowserHTML"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\MewBrowser\Capabilities\FileAssociations"; ValueType: string; ValueName: ".html"; ValueData: "MewBrowserHTML"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Clients\StartMenuInternet\MewBrowser\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "MewBrowser"; ValueData: "Software\Clients\StartMenuInternet\MewBrowser\Capabilities"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\MewBrowserHTML"; ValueType: string; ValueName: ""; ValueData: "Mew Browser Document"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\MewBrowserHTML\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#MyAppExeName},0"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\MewBrowserHTML\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#MyAppExeName}"" ""%1"""; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent

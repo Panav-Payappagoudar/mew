@@ -86,4 +86,46 @@ public class AdBlockFilterEngineTests
             Assert.False(decision.ShouldBlock);
         }
     }
+
+    [Fact]
+    public void FilterEngine_SupportsDomainScopedAndCosmeticRules()
+    {
+        var rules = new[]
+        {
+            "||tracker-cdn.net/pixel.js$script,domain=news.example.com|~safe.news.example.com",
+            "##.adsbygoogle",
+            "news.example.com##.sponsored-box",
+            "##div{color:red}" // unsafe CSS characters rejected
+        };
+
+        var engine = new FilterEngine();
+        engine.LoadRules(rules);
+
+        var blockedOnNews = engine.Evaluate(new BlockCheckContext(
+            "https://tracker-cdn.net/pixel.js",
+            "tracker-cdn.net",
+            "news.example.com",
+            BlockResourceType.Script));
+        Assert.True(blockedOnNews.ShouldBlock);
+
+        var excludedSubdomain = engine.Evaluate(new BlockCheckContext(
+            "https://tracker-cdn.net/pixel.js",
+            "tracker-cdn.net",
+            "safe.news.example.com",
+            BlockResourceType.Script));
+        Assert.False(excludedSubdomain.ShouldBlock);
+
+        var css = engine.BuildCosmeticHideCssForHost("news.example.com");
+        Assert.Contains(".adsbygoogle", css);
+        Assert.Contains(".sponsored-box", css);
+        Assert.DoesNotContain("color:red", css);
+    }
+
+    [Fact]
+    public void AppUpdateChecker_ComparesVersionsCorrectly()
+    {
+        Assert.True(Browser.Core.Utilities.AppUpdateChecker.IsNewerVersion("1.0.0", "v1.1.0"));
+        Assert.False(Browser.Core.Utilities.AppUpdateChecker.IsNewerVersion("1.1.0", "v1.0.0"));
+        Assert.False(Browser.Core.Utilities.AppUpdateChecker.IsNewerVersion("1.1.0", "v1.1.0"));
+    }
 }

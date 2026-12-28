@@ -10,8 +10,11 @@ using Microsoft.UI;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.Web.WebView2.Core;
+using Windows.System;
+using DispatcherQueue = Microsoft.UI.Dispatching.DispatcherQueue;
 
 namespace Browser.BrowserEngine;
 
@@ -64,6 +67,9 @@ public sealed class WebView2TabHost : IDisposable
     public event Action<WebView2TabHost, string>? ExternalProtocolRequested;
     public event Action<WebView2TabHost, int, int>? FindMatchCountChanged;
     public event Action<WebView2TabHost, int>? BlockedCountChanged;
+    public event Action<WebView2TabHost, VirtualKey, VirtualKeyModifiers>? ShellShortcutPressed;
+
+    public bool IsSecureHttps => CurrentUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
     public WebView2TabHost(
         Guid tabId,
@@ -101,7 +107,43 @@ public sealed class WebView2TabHost : IDisposable
         {
             DefaultBackgroundColor = ColorHelper.FromArgb(255, 17, 19, 22)
         };
+        _webView.PreviewKeyDown += OnWebViewPreviewKeyDown;
         return _webView;
+    }
+
+    private void OnWebViewPreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var alt = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
+            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
+        if (ctrl && !alt)
+        {
+            bool isShellKey = e.Key is VirtualKey.K or VirtualKey.T or VirtualKey.W or VirtualKey.L
+                or VirtualKey.B or VirtualKey.F or VirtualKey.H or VirtualKey.J
+                or VirtualKey.D or (VirtualKey)220 or (VirtualKey)188;
+
+            if (isShellKey || (shift && e.Key is VirtualKey.N or VirtualKey.T or VirtualKey.O or VirtualKey.Delete))
+            {
+                VirtualKeyModifiers mods = VirtualKeyModifiers.Control;
+                if (shift) mods |= VirtualKeyModifiers.Shift;
+                e.Handled = true;
+                ShellShortcutPressed?.Invoke(this, e.Key, mods);
+            }
+        }
+        else if (alt && !ctrl && e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.D)
+        {
+            e.Handled = true;
+            ShellShortcutPressed?.Invoke(this, e.Key, VirtualKeyModifiers.Menu);
+        }
+        else if (e.Key == VirtualKey.F11)
+        {
+            e.Handled = true;
+            ShellShortcutPressed?.Invoke(this, e.Key, VirtualKeyModifiers.None);
+        }
     }
 
     public void SetVisible(bool isVisible)
@@ -420,6 +462,20 @@ public sealed class WebView2TabHost : IDisposable
 
         if (args.IsSuccess)
         {
+            var cosmeticCss = _blockerService.GetCosmeticHideCss(sender.Source);
+            if (!string.IsNullOrEmpty(cosmeticCss))
+            {
+                try
+                {
+                    var escapedCss = System.Text.Json.JsonSerializer.Serialize(cosmeticCss);
+                    await sender.ExecuteScriptAsync(
+                        $"(() => {{ const s = document.getElementById('__mew_cosmetic') || document.createElement('style'); s.id='__mew_cosmetic'; s.textContent = {escapedCss}; (document.head || document.documentElement).appendChild(s); }})();");
+                }
+                catch
+                {
+                }
+            }
+
             if (Math.Abs(ZoomFactor - 1.0) > 0.01)
             {
                 try
@@ -499,7 +555,7 @@ public sealed class WebView2TabHost : IDisposable
         try
         {
             using var stream = await sender.GetFaviconAsync(CoreWebView2FaviconImageFormat.Png);
-            var img = await _faviconCache.DecodeAndCacheAsync(FaviconUri, stream);
+            var img = await _faviconCache.DecodeAndCacheAsync(FaviconUri, stream, persistToDisk: !_isPrivate);
             if (!_disposed && img is not null)
             {
                 FaviconImage = img;
@@ -629,6 +685,10 @@ public sealed class WebView2TabHost : IDisposable
             core.Find.ActiveMatchIndexChanged -= OnFindMatchesChanged;
         }
 
+        if (_webView is not null)
+        {
+            _webView.PreviewKeyDown -= OnWebViewPreviewKeyDown;
+        }
         _webView?.Close();
         _webView = null;
         _initLock.Dispose();

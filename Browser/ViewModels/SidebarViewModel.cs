@@ -1,10 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.Linq;
+using System.Threading.Tasks;
 using Browser.Core.Core;
 using Browser.Core.Tabs;
 using Browser.Core.Workspaces;
+using Browser.Downloads;
+using Browser.Services;
 using Browser.UI;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -18,10 +22,12 @@ public sealed partial class SidebarViewModel : ObservableObject
     private readonly ITabManager _tabManager;
     private readonly WorkspaceManager _workspaceManager;
     private readonly BrowserSettings _settings;
+    private readonly FaviconCacheService _faviconCache;
+    private readonly DownloadManagerService _downloadManager;
     private readonly Dictionary<Guid, ImageSource> _tabFavicons = new();
 
     public ObservableCollection<TabItemViewModel> PinnedTabs { get; } = [];
-    public ObservableCollection<TabItemViewModel> RegularTabs { get; } = [];
+    public ObservableCollection<object> RegularRows { get; } = [];
     public ObservableCollection<SpaceItemViewModel> Spaces { get; } = [];
     public IReadOnlyList<TabGroupModel> ActiveSpaceGroups => _tabManager.GetGroupsForSpace(_tabManager.ActiveSpaceId);
 
@@ -43,6 +49,15 @@ public sealed partial class SidebarViewModel : ObservableObject
     [ObservableProperty]
     public partial int TabCount { get; set; }
 
+    [ObservableProperty]
+    public partial bool HasActiveDownload { get; set; }
+
+    [ObservableProperty]
+    public partial string ActiveDownloadLabel { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial double ActiveDownloadPercent { get; set; }
+
     public double SidebarWidth => IsExpanded ? 238 : 54;
 
     public event Action<Guid>? ToggleMuteRequested;
@@ -55,11 +70,15 @@ public sealed partial class SidebarViewModel : ObservableObject
     public SidebarViewModel(
         ITabManager tabManager,
         WorkspaceManager workspaceManager,
-        BrowserSettings settings)
+        BrowserSettings settings,
+        FaviconCacheService faviconCache,
+        DownloadManagerService downloadManager)
     {
         _tabManager = tabManager;
         _workspaceManager = workspaceManager;
         _settings = settings;
+        _faviconCache = faviconCache;
+        _downloadManager = downloadManager;
         IsExpanded = settings.IsSidebarExpanded;
 
         _tabManager.TabsChanged += RefreshFromManager;
@@ -67,6 +86,34 @@ public sealed partial class SidebarViewModel : ObservableObject
         _tabManager.TabClosing += tab => _tabFavicons.Remove(tab.Id);
         _workspaceManager.SpacesChanged += RefreshSpaces;
         _workspaceManager.ActiveSpaceChanged += _ => RefreshSpaces();
+        _downloadManager.Downloads.CollectionChanged += OnDownloadsCollectionChanged;
+        _downloadManager.DownloadStarted += HookDownloadItem;
+    }
+
+    private void OnDownloadsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+        => RefreshDownloadIndicator();
+
+    private void HookDownloadItem(DownloadItemViewModel item)
+    {
+        item.PropertyChanged += (_, _) => RefreshDownloadIndicator();
+        RefreshDownloadIndicator();
+    }
+
+    public void RefreshDownloadIndicator()
+    {
+        var active = _downloadManager.Downloads.FirstOrDefault(d => d.IsInProgress);
+        if (active is null)
+        {
+            HasActiveDownload = false;
+            ActiveDownloadLabel = string.Empty;
+            ActiveDownloadPercent = 0;
+        }
+        else
+        {
+            HasActiveDownload = true;
+            ActiveDownloadLabel = $"{active.FileName} · {active.ProgressPercent:F0}%";
+            ActiveDownloadPercent = active.ProgressPercent;
+        }
     }
 
     [RelayCommand]
@@ -76,7 +123,11 @@ public sealed partial class SidebarViewModel : ObservableObject
         _settings.IsSidebarExpanded = IsExpanded;
         OnPropertyChanged(nameof(SidebarWidth));
         foreach (var t in PinnedTabs) t.IsExpanded = IsExpanded;
-        foreach (var t in RegularTabs) t.IsExpanded = IsExpanded;
+        foreach (var row in RegularRows)
+        {
+            if (row is TabItemViewModel t) t.IsExpanded = IsExpanded;
+            else if (row is SidebarGroupHeaderViewModel g) g.IsExpanded = IsExpanded;
+        }
     }
 
     [RelayCommand]
@@ -107,6 +158,20 @@ public sealed partial class SidebarViewModel : ObservableObject
     public void RequestSuspendTab(Guid tabId) => SuspendTabRequested?.Invoke(tabId);
     public void RequestDiscardTab(Guid tabId) => DiscardTabRequested?.Invoke(tabId);
     public void RequestOpenInSplitView(Guid tabId) => OpenInSplitViewRequested?.Invoke(tabId);
+
+    public void ToggleGroupCollapsed(Guid groupId) => _tabManager.ToggleGroupCollapsed(groupId);
+    public void RenameGroup(Guid groupId, string title) => _tabManager.RenameGroup(groupId, title);
+    public void Ungroup(Guid groupId) => _tabManager.Ungroup(groupId);
+
+    public void CloseGroupTabs(Guid groupId)
+    {
+        var toClose = _tabManager.Tabs.Where(t => t.GroupId == groupId).Select(t => t.Id).ToList();
+        foreach (var id in toClose)
+        {
+            _tabManager.CloseTab(id);
+        }
+        _tabManager.Ungroup(groupId);
+    }
 
     public void SwitchSpace(Guid spaceId) => _workspaceManager.SwitchSpace(spaceId);
     public SpaceModel CreateSpace(string name) => _workspaceManager.CreateSpace(name);
@@ -153,8 +218,25 @@ public sealed partial class SidebarViewModel : ObservableObject
         }
 
         var vm = PinnedTabs.FirstOrDefault(t => t.Id == tabId)
-                 ?? RegularTabs.FirstOrDefault(t => t.Id == tabId);
+                 ?? RegularRows.OfType<TabItemViewModel>().FirstOrDefault(t => t.Id == tabId);
         vm?.SetFavicon(image);
+    }
+
+    public async Task PreloadDiskFaviconsAsync()
+    {
+        foreach (var tab in _tabManager.Tabs.ToList())
+        {
+            if (_tabFavicons.ContainsKey(tab.Id) || string.IsNullOrWhiteSpace(tab.FaviconUrl))
+            {
+                continue;
+            }
+
+            var img = await _faviconCache.TryLoadFromDiskAsync(tab.FaviconUrl);
+            if (img is not null)
+            {
+                UpdateTabFavicon(tab.Id, img);
+            }
+        }
     }
 
     public void RefreshSpaces()
@@ -181,8 +263,8 @@ public sealed partial class SidebarViewModel : ObservableObject
             .ToDictionary(g => g.Id);
         var activeId = _tabManager.ActiveTab?.Id;
 
-        SyncCollection(PinnedTabs, spaceTabs.Where(t => t.IsPinned).ToList(), groups, activeId);
-        SyncCollection(RegularTabs, spaceTabs.Where(t => !t.IsPinned).ToList(), groups, activeId);
+        SyncPinned(spaceTabs.Where(t => t.IsPinned).ToList(), groups, activeId);
+        SyncRegularRows(spaceTabs.Where(t => !t.IsPinned).ToList(), groups, activeId);
 
         HasPinnedTabs = PinnedTabs.Count > 0;
         CanReopenClosedTab = _tabManager.CanReopenClosedTab;
@@ -190,18 +272,17 @@ public sealed partial class SidebarViewModel : ObservableObject
         OnPropertyChanged(nameof(ActiveSpaceGroups));
     }
 
-    private void SyncCollection(
-        ObservableCollection<TabItemViewModel> target,
+    private void SyncPinned(
         IReadOnlyList<BrowserTabModel> source,
         Dictionary<Guid, TabGroupModel> groups,
         Guid? activeId)
     {
-        bool sameOrder = target.Count == source.Count;
+        bool sameOrder = PinnedTabs.Count == source.Count;
         if (sameOrder)
         {
             for (int i = 0; i < source.Count; i++)
             {
-                if (target[i].Id != source[i].Id)
+                if (PinnedTabs[i].Id != source[i].Id)
                 {
                     sameOrder = false;
                     break;
@@ -211,17 +292,10 @@ public sealed partial class SidebarViewModel : ObservableObject
 
         if (!sameOrder)
         {
-            target.Clear();
+            PinnedTabs.Clear();
             foreach (var model in source)
             {
-                var vm = new TabItemViewModel(model) { IsExpanded = IsExpanded };
-                groups.TryGetValue(model.GroupId ?? Guid.Empty, out var grp);
-                vm.SyncFromModel(grp, model.Id == activeId);
-                if (_tabFavicons.TryGetValue(model.Id, out var img))
-                {
-                    vm.SetFavicon(img);
-                }
-                target.Add(vm);
+                PinnedTabs.Add(CreateTabVm(model, groups, activeId));
             }
             return;
         }
@@ -230,12 +304,107 @@ public sealed partial class SidebarViewModel : ObservableObject
         {
             var model = source[i];
             groups.TryGetValue(model.GroupId ?? Guid.Empty, out var grp);
-            target[i].IsExpanded = IsExpanded;
-            target[i].SyncFromModel(grp, model.Id == activeId);
+            PinnedTabs[i].IsExpanded = IsExpanded;
+            PinnedTabs[i].SyncFromModel(grp, model.Id == activeId);
             if (_tabFavicons.TryGetValue(model.Id, out var img))
             {
-                target[i].SetFavicon(img);
+                PinnedTabs[i].SetFavicon(img);
             }
         }
+    }
+
+    private void SyncRegularRows(
+        IReadOnlyList<BrowserTabModel> source,
+        Dictionary<Guid, TabGroupModel> groups,
+        Guid? activeId)
+    {
+        var desired = new List<object>();
+        var emittedGroups = new HashSet<Guid>();
+
+        foreach (var model in source)
+        {
+            if (model.GroupId is { } gid && groups.TryGetValue(gid, out var grp))
+            {
+                if (emittedGroups.Add(gid))
+                {
+                    int groupTabCount = source.Count(t => t.GroupId == gid);
+                    desired.Add(new SidebarGroupHeaderViewModel(grp, groupTabCount, IsExpanded));
+                }
+
+                // Always keep active tab visible even if group is collapsed
+                if (!grp.IsCollapsed || model.Id == activeId)
+                {
+                    desired.Add(CreateTabVm(model, groups, activeId));
+                }
+            }
+            else
+            {
+                desired.Add(CreateTabVm(model, groups, activeId));
+            }
+        }
+
+        bool sameStructure = RegularRows.Count == desired.Count;
+        if (sameStructure)
+        {
+            for (int i = 0; i < desired.Count; i++)
+            {
+                if (RegularRows[i] is TabItemViewModel curTab && desired[i] is TabItemViewModel newTab)
+                {
+                    if (curTab.Id != newTab.Id) { sameStructure = false; break; }
+                }
+                else if (RegularRows[i] is SidebarGroupHeaderViewModel curGrp && desired[i] is SidebarGroupHeaderViewModel newGrp)
+                {
+                    if (curGrp.Id != newGrp.Id || curGrp.IsCollapsed != newGrp.IsCollapsed || curGrp.TabCount != newGrp.TabCount)
+                    {
+                        sameStructure = false;
+                        break;
+                    }
+                }
+                else
+                {
+                    sameStructure = false;
+                    break;
+                }
+            }
+        }
+
+        if (!sameStructure)
+        {
+            RegularRows.Clear();
+            foreach (var row in desired)
+            {
+                RegularRows.Add(row);
+            }
+            return;
+        }
+
+        for (int i = 0; i < desired.Count; i++)
+        {
+            if (RegularRows[i] is TabItemViewModel curTab && desired[i] is TabItemViewModel newTab)
+            {
+                curTab.IsExpanded = IsExpanded;
+                groups.TryGetValue(newTab.Model.GroupId ?? Guid.Empty, out var grp);
+                curTab.SyncFromModel(grp, newTab.Model.Id == activeId);
+                if (_tabFavicons.TryGetValue(curTab.Id, out var img))
+                {
+                    curTab.SetFavicon(img);
+                }
+            }
+        }
+    }
+
+    private TabItemViewModel CreateTabVm(
+        BrowserTabModel model,
+        Dictionary<Guid, TabGroupModel> groups,
+        Guid? activeId)
+    {
+        var vm = new TabItemViewModel(model) { IsExpanded = IsExpanded };
+        groups.TryGetValue(model.GroupId ?? Guid.Empty, out var grp);
+        vm.SyncFromModel(grp, model.Id == activeId);
+        if (_tabFavicons.TryGetValue(model.Id, out var img))
+        {
+            vm.SetFavicon(img);
+        }
+        return vm;
     }
 }

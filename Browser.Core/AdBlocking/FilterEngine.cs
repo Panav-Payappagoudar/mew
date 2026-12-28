@@ -16,11 +16,33 @@ public sealed class FilterEngine
     public void LoadRules(IEnumerable<string> lines, IEnumerable<string>? allowlistedSites = null)
     {
         var parsed = EasyListParser.Parse(lines);
+        var cosmeticByDomain = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        var globalCosmetics = new List<string>();
+
+        foreach (var c in parsed.CosmeticRules)
+        {
+            if (string.IsNullOrEmpty(c.DomainScope))
+            {
+                globalCosmetics.Add(c.Selector);
+            }
+            else
+            {
+                if (!cosmeticByDomain.TryGetValue(c.DomainScope, out var list))
+                {
+                    list = [];
+                    cosmeticByDomain[c.DomainScope] = list;
+                }
+                list.Add(c.Selector);
+            }
+        }
+
         _snapshot = new CompiledSnapshot(
             parsed.BlockedDomains.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
             parsed.ThirdPartyOnlyDomains.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
             parsed.ExceptionDomains.ToFrozenSet(StringComparer.OrdinalIgnoreCase),
             parsed.PatternRules.ToArray(),
+            globalCosmetics.Distinct(StringComparer.Ordinal).Take(120).ToArray(),
+            cosmeticByDomain.ToDictionary(kv => kv.Key, kv => kv.Value.Distinct(StringComparer.Ordinal).ToArray(), StringComparer.OrdinalIgnoreCase),
             parsed.TotalRuleCount);
 
         if (allowlistedSites is not null)
@@ -43,6 +65,36 @@ public sealed class FilterEngine
         return MatchesAnyDomainSuffix(host, _siteAllowlist);
     }
 
+    public string BuildCosmeticHideCssForHost(string? documentHost)
+    {
+        if (string.IsNullOrWhiteSpace(documentHost) || IsSiteAllowlisted(documentHost))
+        {
+            return string.Empty;
+        }
+
+        var snap = _snapshot;
+        var selectors = new List<string>(snap.GlobalCosmeticSelectors);
+
+        var span = documentHost.AsSpan().Trim('.');
+        while (!span.IsEmpty)
+        {
+            if (snap.DomainCosmeticSelectors.TryGetValue(span.ToString(), out var scoped))
+            {
+                selectors.AddRange(scoped);
+            }
+            int dot = span.IndexOf('.');
+            if (dot < 0) break;
+            span = span[(dot + 1)..];
+        }
+
+        if (selectors.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        return string.Join(", ", selectors.Distinct(StringComparer.Ordinal)) + " { display: none !important; }";
+    }
+
     public BlockDecision Evaluate(BlockCheckContext ctx)
     {
         var snap = _snapshot;
@@ -51,14 +103,12 @@ public sealed class FilterEngine
             return new BlockDecision(false);
         }
 
-        // 1. Respect user per-site allowlist on the top-level document host
         if (!string.IsNullOrWhiteSpace(ctx.DocumentHost) &&
             MatchesAnyDomainSuffix(ctx.DocumentHost, _siteAllowlist))
         {
             return new BlockDecision(false);
         }
 
-        // 2. Respect filter exception rules
         if (MatchesAnyDomainSuffix(ctx.RequestHost, snap.ExceptionDomains))
         {
             return new BlockDecision(false);
@@ -66,24 +116,22 @@ public sealed class FilterEngine
 
         bool isThirdParty = IsThirdParty(ctx.RequestHost, ctx.DocumentHost);
 
-        // 3. Domain-anchored rules (all requests)
         if (TryMatchDomainSuffix(ctx.RequestHost, snap.BlockedDomains, out var matched))
         {
             return new BlockDecision(true, $"||{matched}^");
         }
 
-        // 4. Third-party domain-anchored rules
         if (isThirdParty &&
             TryMatchDomainSuffix(ctx.RequestHost, snap.ThirdPartyDomains, out var matched3p))
         {
             return new BlockDecision(true, $"||{matched3p}^$third-party");
         }
 
-        // 5. Substring/pattern rules
         foreach (var pat in snap.PatternRules)
         {
             if (pat.ThirdPartyOnly && !isThirdParty) continue;
             if (pat.RequiredType is { } req && req != ctx.ResourceType) continue;
+            if (!MatchesDomainScope(ctx.DocumentHost, pat.IncludeDomains, pat.ExcludeDomains)) continue;
             if (ctx.RequestUrl.Contains(pat.Substring, StringComparison.OrdinalIgnoreCase))
             {
                 return new BlockDecision(true, pat.Substring);
@@ -92,6 +140,33 @@ public sealed class FilterEngine
 
         return new BlockDecision(false);
     }
+
+    private static bool MatchesDomainScope(string? documentHost, string[]? includeDomains, string[]? excludeDomains)
+    {
+        if (excludeDomains is { Length: > 0 } && !string.IsNullOrWhiteSpace(documentHost))
+        {
+            foreach (var ex in excludeDomains)
+            {
+                if (HostMatchesSuffix(documentHost, ex)) return false;
+            }
+        }
+
+        if (includeDomains is { Length: > 0 })
+        {
+            if (string.IsNullOrWhiteSpace(documentHost)) return false;
+            foreach (var inc in includeDomains)
+            {
+                if (HostMatchesSuffix(documentHost, inc)) return true;
+            }
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool HostMatchesSuffix(string host, string suffix)
+        => string.Equals(host, suffix, StringComparison.OrdinalIgnoreCase) ||
+           host.EndsWith("." + suffix, StringComparison.OrdinalIgnoreCase);
 
     public static bool IsThirdParty(string requestHost, string? documentHost)
     {
@@ -111,7 +186,6 @@ public sealed class FilterEngine
         var parts = clean.Split('.');
         if (parts.Length <= 2) return clean;
 
-        // Handle common 2-part ccTLD suffixes like .co.uk, .com.au
         if (parts[^1].Length == 2 && parts[^2] is "co" or "com" or "org" or "net" or "gov" or "edu" && parts.Length >= 3)
         {
             return $"{parts[^3]}.{parts[^2]}.{parts[^1]}";
@@ -155,6 +229,8 @@ public sealed class FilterEngine
         FrozenSet<string> ThirdPartyDomains,
         FrozenSet<string> ExceptionDomains,
         PatternRule[] PatternRules,
+        string[] GlobalCosmeticSelectors,
+        Dictionary<string, string[]> DomainCosmeticSelectors,
         int RuleCount)
     {
         public static readonly CompiledSnapshot Empty = new(
@@ -162,6 +238,8 @@ public sealed class FilterEngine
             FrozenSet<string>.Empty,
             FrozenSet<string>.Empty,
             [],
+            [],
+            new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase),
             0);
     }
 }

@@ -1,14 +1,17 @@
 using System;
 using Browser.Core.Core;
 using Browser.Core.Navigation;
+using Browser.Core.Utilities;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Windows.System;
 
 namespace Browser.Views;
 
 public sealed partial class SettingsDialog : ContentDialog
 {
     private readonly BrowserSettings _settings;
+    private string? _latestReleaseUrl;
 
     public SettingsDialog(BrowserSettings settings)
     {
@@ -98,5 +101,28 @@ public sealed partial class SettingsDialog : ContentDialog
         _settings.CustomDownloadDirectory = string.IsNullOrWhiteSpace(DownloadFolderBox.Text)
             ? null
             : DownloadFolderBox.Text.Trim();
+    }
+
+    private async void CheckUpdatesBtn_Click(object sender, RoutedEventArgs e)
+    {
+        CheckUpdatesBtn.IsEnabled = false;
+        UpdateResultText.Text = "Checking GitHub Releases...";
+        var res = await AppUpdateChecker.CheckForUpdatesAsync();
+        UpdateResultText.Text = res.StatusMessage;
+        if (res.IsUpdateAvailable)
+        {
+            _latestReleaseUrl = res.ReleaseUrl;
+            OpenReleasePageBtn.Visibility = Visibility.Visible;
+        }
+        CheckUpdatesBtn.IsEnabled = true;
+    }
+
+    private async void OpenReleasePageBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_latestReleaseUrl) &&
+            Uri.TryCreate(_latestReleaseUrl, UriKind.Absolute, out var uri))
+        {
+            await Launcher.LaunchUriAsync(uri);
+        }
     }
 }

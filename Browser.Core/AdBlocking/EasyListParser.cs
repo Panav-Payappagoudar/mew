@@ -8,12 +8,19 @@ public sealed record ParsedFilterRules(
     HashSet<string> ThirdPartyOnlyDomains,
     HashSet<string> ExceptionDomains,
     List<PatternRule> PatternRules,
+    List<CosmeticRule> CosmeticRules,
     int TotalRuleCount);
 
 public sealed record PatternRule(
     string Substring,
     bool ThirdPartyOnly,
-    BlockResourceType? RequiredType);
+    BlockResourceType? RequiredType,
+    string[]? IncludeDomains = null,
+    string[]? ExcludeDomains = null);
+
+public sealed record CosmeticRule(
+    string? DomainScope,
+    string Selector);
 
 public static class EasyListParser
 {
@@ -23,6 +30,7 @@ public static class EasyListParser
         var thirdPartyDomains = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var exceptionDomains = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var patterns = new List<PatternRule>();
+        var cosmetics = new List<CosmeticRule>();
         int count = 0;
 
         foreach (var rawLine in lines)
@@ -31,11 +39,39 @@ public static class EasyListParser
             if (string.IsNullOrEmpty(line) ||
                 line.StartsWith('!') ||
                 line.StartsWith('[') ||
-                line.Contains("##", StringComparison.Ordinal) ||
                 line.Contains("#@#", StringComparison.Ordinal) ||
-                line.Contains("#?#", StringComparison.Ordinal))
+                line.Contains("#?#", StringComparison.Ordinal) ||
+                line.Contains("+js(", StringComparison.Ordinal))
             {
-                // Skip comments, metadata headers, and cosmetic CSS/scriptlet rules (not executed in network layer)
+                continue;
+            }
+
+            // Cosmetic CSS rule: "##.ad-banner" or "example.com##.ad-banner"
+            int cosmeticIdx = line.IndexOf("##", StringComparison.Ordinal);
+            if (cosmeticIdx >= 0)
+            {
+                var domainsPart = line[..cosmeticIdx].Trim();
+                var selector = line[(cosmeticIdx + 2)..].Trim();
+                if (IsSafeCssSelector(selector))
+                {
+                    if (string.IsNullOrEmpty(domainsPart))
+                    {
+                        cosmetics.Add(new CosmeticRule(null, selector));
+                        count++;
+                    }
+                    else
+                    {
+                        foreach (var dom in domainsPart.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                        {
+                            var cleanDom = NormalizeDomain(dom);
+                            if (!string.IsNullOrEmpty(cleanDom) && !dom.TrimStart().StartsWith('~'))
+                            {
+                                cosmetics.Add(new CosmeticRule(cleanDom, selector));
+                                count++;
+                            }
+                        }
+                    }
+                }
                 continue;
             }
 
@@ -62,7 +98,6 @@ public static class EasyListParser
                 line = line[2..];
             }
 
-            // Split options after '$'
             string patternPart = line;
             string? optionsPart = null;
             int dollarIdx = line.IndexOf('$');
@@ -75,6 +110,8 @@ public static class EasyListParser
             bool thirdPartyOnly = false;
             BlockResourceType? requiredType = null;
             bool unsupportedOption = false;
+            List<string>? includeDomains = null;
+            List<string>? excludeDomains = null;
 
             if (!string.IsNullOrEmpty(optionsPart))
             {
@@ -108,9 +145,34 @@ public static class EasyListParser
                         case "all":
                             break;
                         default:
-                            if (trimmedOpt.StartsWith("domain=", StringComparison.Ordinal) ||
-                                trimmedOpt.StartsWith("csp=", StringComparison.Ordinal) ||
-                                trimmedOpt.StartsWith("redirect", StringComparison.Ordinal))
+                            if (trimmedOpt.StartsWith("domain=", StringComparison.Ordinal))
+                            {
+                                var domainList = trimmedOpt["domain=".Length..];
+                                foreach (var d in domainList.Split('|', StringSplitOptions.RemoveEmptyEntries))
+                                {
+                                    var item = d.Trim();
+                                    if (item.StartsWith('~'))
+                                    {
+                                        var ex = NormalizeDomain(item[1..]);
+                                        if (!string.IsNullOrEmpty(ex))
+                                        {
+                                            excludeDomains ??= [];
+                                            excludeDomains.Add(ex);
+                                        }
+                                    }
+                                    else
+                                    {
+                                        var inc = NormalizeDomain(item);
+                                        if (!string.IsNullOrEmpty(inc))
+                                        {
+                                            includeDomains ??= [];
+                                            includeDomains.Add(inc);
+                                        }
+                                    }
+                                }
+                            }
+                            else if (trimmedOpt.StartsWith("csp=", StringComparison.Ordinal) ||
+                                     trimmedOpt.StartsWith("redirect", StringComparison.Ordinal))
                             {
                                 unsupportedOption = true;
                             }
@@ -124,8 +186,10 @@ public static class EasyListParser
                 continue;
             }
 
-            // Domain anchor rule: ||example.com^
-            if (patternPart.StartsWith("||", StringComparison.Ordinal))
+            // Domain anchor rule without domain= scoping can go directly into fast O(labels) hash set
+            if (patternPart.StartsWith("||", StringComparison.Ordinal) &&
+                includeDomains is null &&
+                excludeDomains is null)
             {
                 var body = patternPart[2..];
                 var caretIdx = body.IndexOf('^');
@@ -158,19 +222,48 @@ public static class EasyListParser
                 }
             }
 
-            // Fallback clean substring rule
             if (!isException)
             {
                 var cleanPattern = patternPart.Trim('*', '|', '^');
                 if (cleanPattern.Length >= 5 && !cleanPattern.Contains('*'))
                 {
-                    patterns.Add(new PatternRule(cleanPattern, thirdPartyOnly, requiredType));
+                    patterns.Add(new PatternRule(
+                        cleanPattern,
+                        thirdPartyOnly,
+                        requiredType,
+                        includeDomains?.ToArray(),
+                        excludeDomains?.ToArray()));
                     count++;
                 }
             }
         }
 
-        return new ParsedFilterRules(blockedDomains, thirdPartyDomains, exceptionDomains, patterns, count);
+        return new ParsedFilterRules(
+            blockedDomains,
+            thirdPartyDomains,
+            exceptionDomains,
+            patterns,
+            cosmetics,
+            count);
+    }
+
+    public static bool IsSafeCssSelector(string selector)
+    {
+        if (string.IsNullOrWhiteSpace(selector) || selector.Length > 120)
+        {
+            return false;
+        }
+
+        if (selector.Contains('{') || selector.Contains('}') ||
+            selector.Contains('<') || selector.Contains('>') ||
+            selector.Contains(';') || selector.Contains("url(", StringComparison.OrdinalIgnoreCase) ||
+            selector.Contains(":has(", StringComparison.OrdinalIgnoreCase) ||
+            selector.Contains(":-abp-", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private static string NormalizeDomain(string raw)

@@ -38,11 +38,42 @@ public sealed record VerificationReport(
     bool AdBlockVerified,
     int AdBlockLocalBlockedCount,
     bool PrivateIsolationVerified,
-    bool SessionRestoreVerified);
+    bool SessionRestoreVerified,
+    bool CommandPaletteVerified = false,
+    bool CollapsibleGroupsVerified = false,
+    bool PerTabProcessAttributionVerified = false,
+    int AttributedProcessCount = 0,
+    int CachedFaviconFiles = 0);
 
 public sealed class LiveVerificationRunner
 {
     public static async Task<int> RunAsync(
+        MainWindow window,
+        Func<MainWindow> createPrivateWindow,
+        HistoryStore historyStore,
+        long startupMs,
+        string outputJsonPath)
+    {
+        try
+        {
+            return await RunCoreAsync(window, createPrivateWindow, historyStore, startupMs, outputJsonPath);
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);
+                await File.WriteAllTextAsync(outputJsonPath + ".err.txt", ex.ToString());
+            }
+            catch
+            {
+            }
+            window.Close();
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunCoreAsync(
         MainWindow window,
         Func<MainWindow> createPrivateWindow,
         HistoryStore historyStore,
@@ -108,14 +139,51 @@ public sealed class LiveVerificationRunner
                 name, url, err is null, err, tab.Title, sw.Elapsed.TotalMilliseconds, h?.BlockedRequestCount ?? 0));
         }
 
-        var multiActiveSnap = window.MemoryProfiler.CaptureSnapshot(window.LiveWebViewCount);
+        var multiActiveSnap = await window.MemoryProfiler.CaptureSnapshotAsync(window.LiveWebViewCount);
+        int attributedProcs = 0;
+        foreach (var p in multiActiveSnap.Processes)
+        {
+            if (!string.IsNullOrWhiteSpace(p.AssociatedTabsLabel)) attributedProcs++;
+        }
+        bool attributionOk = attributedProcs > 0;
 
         // 3. Test Split View on two loaded tabs
         window.ViewModel.SplitView.Enable(tabIds[0], tabIds[1], SplitOrientation.Horizontal);
         await Task.Delay(400);
-        bool splitOk = window.ViewModel.SplitView.IsEnabled;
+        bool splitOk = window.ViewModel.SplitView.IsEnabled && window.ViewModel.IsSplitSecondaryFocused;
         window.ViewModel.SplitView.Exit();
         await Task.Delay(300);
+
+        // 3b. Test Command Palette & Collapsible Tab Groups (v1.1.0)
+        window.ViewModel.OpenCommandPaletteCommand.Execute(null);
+        await Task.Delay(150);
+        bool paletteOk = window.ViewModel.IsCommandPaletteOpen && window.ViewModel.PaletteItems.Count > 0;
+        window.ViewModel.CommandPaletteQuery = "Settings";
+        await Task.Delay(80);
+        paletteOk &= window.ViewModel.PaletteItems.Count > 0;
+        window.ViewModel.CloseCommandPaletteCommand.Execute(null);
+
+        window.ViewModel.TabManager.SelectTab(tabIds[0]);
+        var grp = window.ViewModel.TabManager.CreateGroup("Research", null, tabIds[2], tabIds[3]);
+        await Task.Delay(150);
+        bool hasHeader = false;
+        int expandedCount = 0;
+        foreach (var row in window.ViewModel.Sidebar.RegularRows)
+        {
+            if (row is Browser.ViewModels.SidebarGroupHeaderViewModel gh && gh.Id == grp.Id) hasHeader = true;
+            if (row is Browser.ViewModels.TabItemViewModel tvm && tvm.GroupId == grp.Id) expandedCount++;
+        }
+        window.ViewModel.Sidebar.ToggleGroupCollapsed(grp.Id);
+        await Task.Delay(150);
+        int collapsedCount = 0;
+        foreach (var row in window.ViewModel.Sidebar.RegularRows)
+        {
+            if (row is Browser.ViewModels.TabItemViewModel tvm && tvm.GroupId == grp.Id) collapsedCount++;
+        }
+        window.ViewModel.Sidebar.RenameGroup(grp.Id, "Docs");
+        window.ViewModel.Sidebar.ToggleGroupCollapsed(grp.Id);
+        window.ViewModel.Sidebar.Ungroup(grp.Id);
+        bool groupsOk = hasHeader && expandedCount == 2 && collapsedCount == 0;
 
         // 4. Test Background Suspension
         await window.LifecycleCoordinator.SuspendAllEligibleBackgroundTabsAsync();
@@ -186,6 +254,9 @@ public sealed class LiveVerificationRunner
         await Task.Delay(800);
         var afterLeakSnap = window.MemoryProfiler.CaptureSnapshot(window.LiveWebViewCount);
 
+        var favDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MewBrowser", "Favicons");
+        int cachedFavs = Directory.Exists(favDir) ? Directory.GetFiles(favDir, "*.png").Length : 0;
+
         var report = new VerificationReport(
             DateTimeOffset.UtcNow,
             startupMs,
@@ -202,7 +273,12 @@ public sealed class LiveVerificationRunner
             adBlockOk,
             adBlockedCount,
             privateOk,
-            true);
+            true,
+            paletteOk,
+            groupsOk,
+            attributionOk,
+            attributedProcs,
+            cachedFavs);
 
         var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
         Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);

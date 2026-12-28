@@ -107,6 +107,60 @@ public sealed partial class VerticalSidebarView : UserControl
         {
             ViewModel.SelectTab(tab.Id);
         }
+        else if (e.ClickedItem is SidebarGroupHeaderViewModel group)
+        {
+            ViewModel.ToggleGroupCollapsed(group.Id);
+        }
+    }
+
+    private void GroupHeader_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: SidebarGroupHeaderViewModel group } anchor)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var flyout = new MenuFlyout();
+
+        var toggle = new MenuFlyoutItem { Text = group.IsCollapsed ? "Expand Group" : "Collapse Group" };
+        toggle.Click += (_, _) => ViewModel.ToggleGroupCollapsed(group.Id);
+        flyout.Items.Add(toggle);
+
+        var rename = new MenuFlyoutItem { Text = "Rename Group..." };
+        rename.Click += async (_, _) => await PromptRenameGroupAsync(group);
+        flyout.Items.Add(rename);
+
+        var ungroup = new MenuFlyoutItem { Text = "Ungroup Tabs" };
+        ungroup.Click += (_, _) => ViewModel.Ungroup(group.Id);
+        flyout.Items.Add(ungroup);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        var closeGroup = new MenuFlyoutItem { Text = "Close Group" };
+        closeGroup.Click += (_, _) => ViewModel.CloseGroupTabs(group.Id);
+        flyout.Items.Add(closeGroup);
+
+        flyout.ShowAt(anchor, e.GetPosition(anchor));
+    }
+
+    private async System.Threading.Tasks.Task PromptRenameGroupAsync(SidebarGroupHeaderViewModel group)
+    {
+        var input = new TextBox { Text = group.Title };
+        var dialog = new ContentDialog
+        {
+            Title = "Rename Tab Group",
+            Content = input,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot
+        };
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+        {
+            ViewModel.RenameGroup(group.Id, input.Text);
+        }
     }
 
     private void CloseTabButton_Click(object sender, RoutedEventArgs e)
@@ -291,6 +345,11 @@ public sealed partial class VerticalSidebarView : UserControl
         {
             _draggedTabId = tab.Id;
         }
+        else
+        {
+            _draggedTabId = null;
+            e.Cancel = true;
+        }
     }
 
     private void RegularTabsList_DragItemsCompleted(ListViewBase sender, DragItemsCompletedEventArgs args)
@@ -298,9 +357,10 @@ public sealed partial class VerticalSidebarView : UserControl
         if (_draggedTabId is { } movedId)
         {
             _draggedTabId = null;
-            for (int i = 0; i < ViewModel.RegularTabs.Count; i++)
+            var tabsOnly = ViewModel.RegularRows.OfType<TabItemViewModel>().ToList();
+            for (int i = 0; i < tabsOnly.Count; i++)
             {
-                if (ViewModel.RegularTabs[i].Id == movedId)
+                if (tabsOnly[i].Id == movedId)
                 {
                     ViewModel.CommitDragReorder(movedId, i);
                     break;

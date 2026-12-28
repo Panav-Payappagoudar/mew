@@ -270,6 +270,15 @@ public sealed partial class MainWindow : Window
         ViewModel.NewPrivateWindowRequested += () => _openPrivateWindowAction();
         ViewModel.OpenPrivacyDialogRequested += async () => await ShowPrivacyDialogAsync();
         ViewModel.OpenSettingsDialogRequested += async () => await ShowSettingsDialogAsync();
+        ViewModel.FocusAddressBarRequested += FocusAddressBar;
+        ViewModel.OpenCommandPaletteRequested += () =>
+        {
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                CommandPaletteList.SelectedIndex = ViewModel.PaletteItems.Count > 0 ? 0 : -1;
+                CommandPaletteInput.Focus(FocusState.Programmatic);
+            });
+        };
         ViewModel.FindQueryChanged += async q =>
         {
             if (ViewModel.FocusedTargetTab is { } t && _tabHosts.TryGetValue(t.Id, out var h))
@@ -333,67 +342,176 @@ public sealed partial class MainWindow : Window
 
     private void RegisterKeyboardAccelerators()
     {
-        AddAccelerator(VirtualKey.L, VirtualKeyModifiers.Control, FocusAddressBar);
-        AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Menu, FocusAddressBar);
-        AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Control, () => ViewModel.ToggleBookmarkCommand.Execute(null));
-        AddAccelerator(VirtualKey.R, VirtualKeyModifiers.Control, () => ViewModel.ReloadOrStopCommand.Execute(null));
-        AddAccelerator(VirtualKey.R, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu, () => ViewModel.ToggleReaderModeCommand.Execute(null));
-        AddAccelerator(VirtualKey.F5, VirtualKeyModifiers.None, () => ViewModel.ReloadOrStopCommand.Execute(null));
-        AddAccelerator(VirtualKey.Left, VirtualKeyModifiers.Menu, () => ViewModel.GoBackCommand.Execute(null));
-        AddAccelerator(VirtualKey.Right, VirtualKeyModifiers.Menu, () => ViewModel.GoForwardCommand.Execute(null));
-        AddAccelerator(VirtualKey.T, VirtualKeyModifiers.Control, () =>
-        {
-            ViewModel.OpenNewTabCommand.Execute(null);
-            StartSearchBox.Text = string.Empty;
-            StartSearchBox.Focus(FocusState.Programmatic);
-        });
-        AddAccelerator(VirtualKey.N, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => _openPrivateWindowAction());
-        AddAccelerator(VirtualKey.W, VirtualKeyModifiers.Control, () => ViewModel.CloseActiveTabCommand.Execute(null));
-        AddAccelerator(VirtualKey.T, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => ViewModel.ReopenClosedTabCommand.Execute(null));
-        AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => ViewModel.DuplicateActiveTabCommand.Execute(null));
-        AddAccelerator(VirtualKey.B, VirtualKeyModifiers.Control, () => ViewModel.Sidebar.ToggleExpandedCommand.Execute(null));
-        AddAccelerator(VirtualKey.F, VirtualKeyModifiers.Control, () =>
-        {
-            ViewModel.OpenFindBarCommand.Execute(null);
-            FindTextBox.Focus(FocusState.Programmatic);
-            FindTextBox.SelectAll();
-        });
-        AddAccelerator(VirtualKey.H, VirtualKeyModifiers.Control, async () => await ShowLibraryDialogAsync("history"));
-        AddAccelerator(VirtualKey.J, VirtualKeyModifiers.Control, async () => await ShowLibraryDialogAsync("downloads"));
-        AddAccelerator(VirtualKey.O, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, async () => await ShowLibraryDialogAsync("bookmarks"));
-        AddAccelerator(VirtualKey.Delete, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, async () => await ShowPrivacyDialogAsync());
-        AddAccelerator((VirtualKey)188, VirtualKeyModifiers.Control, async () => await ShowSettingsDialogAsync()); // Ctrl+,
-        AddAccelerator((VirtualKey)220, VirtualKeyModifiers.Control, () => ViewModel.ToggleSplitWithNewTabCommand.Execute(null));
-        AddAccelerator(VirtualKey.Tab, VirtualKeyModifiers.Control, () => ViewModel.TabManager.SelectNextTab());
-        AddAccelerator(VirtualKey.Tab, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () => ViewModel.TabManager.SelectPreviousTab());
-        AddAccelerator(VirtualKey.PageDown, VirtualKeyModifiers.Control, () => ViewModel.TabManager.SelectNextTab());
-        AddAccelerator(VirtualKey.PageUp, VirtualKeyModifiers.Control, () => ViewModel.TabManager.SelectPreviousTab());
-        AddAccelerator(VirtualKey.F11, VirtualKeyModifiers.None, () => ViewModel.ToggleFullScreenCommand.Execute(null));
-        AddAccelerator(VirtualKey.Add, VirtualKeyModifiers.Control, () => ViewModel.ZoomInCommand.Execute(null));
-        AddAccelerator((VirtualKey)187, VirtualKeyModifiers.Control, () => ViewModel.ZoomInCommand.Execute(null));
-        AddAccelerator(VirtualKey.Subtract, VirtualKeyModifiers.Control, () => ViewModel.ZoomOutCommand.Execute(null));
-        AddAccelerator((VirtualKey)189, VirtualKeyModifiers.Control, () => ViewModel.ZoomOutCommand.Execute(null));
-        AddAccelerator(VirtualKey.Number0, VirtualKeyModifiers.Control, () => ViewModel.ZoomResetCommand.Execute(null));
+        AddAccelerator(VirtualKey.K, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.L, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Menu);
+        AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.R, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.R, VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu);
+        AddAccelerator(VirtualKey.F5, VirtualKeyModifiers.None);
+        AddAccelerator(VirtualKey.Left, VirtualKeyModifiers.Menu);
+        AddAccelerator(VirtualKey.Right, VirtualKeyModifiers.Menu);
+        AddAccelerator(VirtualKey.T, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.N, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
+        AddAccelerator(VirtualKey.W, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.T, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
+        AddAccelerator(VirtualKey.D, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
+        AddAccelerator(VirtualKey.B, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.F, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.H, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.J, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.O, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
+        AddAccelerator(VirtualKey.Delete, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
+        AddAccelerator((VirtualKey)188, VirtualKeyModifiers.Control); // Ctrl+,
+        AddAccelerator((VirtualKey)220, VirtualKeyModifiers.Control); // Ctrl+\
+        AddAccelerator(VirtualKey.Tab, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.Tab, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift);
+        AddAccelerator(VirtualKey.PageDown, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.PageUp, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.F11, VirtualKeyModifiers.None);
+        AddAccelerator(VirtualKey.Add, VirtualKeyModifiers.Control);
+        AddAccelerator((VirtualKey)187, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.Subtract, VirtualKeyModifiers.Control);
+        AddAccelerator((VirtualKey)189, VirtualKeyModifiers.Control);
+        AddAccelerator(VirtualKey.Number0, VirtualKeyModifiers.Control);
 
-        for (int i = 0; i < 8; i++)
+        for (int i = 0; i < 9; i++)
         {
-            int idx = i;
-            AddAccelerator((VirtualKey)((int)VirtualKey.Number1 + i), VirtualKeyModifiers.Control,
-                () => ViewModel.TabManager.SelectTabByIndex(idx));
+            AddAccelerator((VirtualKey)((int)VirtualKey.Number1 + i), VirtualKeyModifiers.Control);
         }
-        AddAccelerator(VirtualKey.Number9, VirtualKeyModifiers.Control,
-            () => ViewModel.TabManager.SelectTabByIndex(int.MaxValue));
     }
 
-    private void AddAccelerator(VirtualKey key, VirtualKeyModifiers modifiers, Action handler)
+    private void AddAccelerator(VirtualKey key, VirtualKeyModifiers modifiers)
     {
         var accel = new KeyboardAccelerator { Key = key, Modifiers = modifiers };
         accel.Invoked += (_, args) =>
         {
             args.Handled = true;
-            handler();
+            HandleShellShortcut(key, modifiers);
         };
         RootGrid.KeyboardAccelerators.Add(accel);
+    }
+
+    private void HandleShellShortcut(VirtualKey key, VirtualKeyModifiers modifiers)
+    {
+        if (modifiers == VirtualKeyModifiers.Control)
+        {
+            switch (key)
+            {
+                case VirtualKey.K:
+                    ViewModel.OpenCommandPaletteCommand.Execute(null);
+                    return;
+                case VirtualKey.L:
+                    FocusAddressBar();
+                    return;
+                case VirtualKey.D:
+                    ViewModel.ToggleBookmarkCommand.Execute(null);
+                    return;
+                case VirtualKey.R:
+                    ViewModel.ReloadOrStopCommand.Execute(null);
+                    return;
+                case VirtualKey.T:
+                    ViewModel.OpenNewTabCommand.Execute(null);
+                    StartSearchBox.Text = string.Empty;
+                    StartSearchBox.Focus(FocusState.Programmatic);
+                    return;
+                case VirtualKey.W:
+                    ViewModel.CloseActiveTabCommand.Execute(null);
+                    return;
+                case VirtualKey.B:
+                    ViewModel.Sidebar.ToggleExpandedCommand.Execute(null);
+                    return;
+                case VirtualKey.F:
+                    ViewModel.OpenFindBarCommand.Execute(null);
+                    FindTextBox.Focus(FocusState.Programmatic);
+                    FindTextBox.SelectAll();
+                    return;
+                case VirtualKey.H:
+                    _ = ShowLibraryDialogAsync("history");
+                    return;
+                case VirtualKey.J:
+                    _ = ShowLibraryDialogAsync("downloads");
+                    return;
+                case (VirtualKey)188:
+                    _ = ShowSettingsDialogAsync();
+                    return;
+                case (VirtualKey)220:
+                    ViewModel.ToggleSplitWithNewTabCommand.Execute(null);
+                    return;
+                case VirtualKey.Tab:
+                case VirtualKey.PageDown:
+                    ViewModel.TabManager.SelectNextTab();
+                    return;
+                case VirtualKey.Add:
+                case (VirtualKey)187:
+                    ViewModel.ZoomInCommand.Execute(null);
+                    return;
+                case VirtualKey.Subtract:
+                case (VirtualKey)189:
+                    ViewModel.ZoomOutCommand.Execute(null);
+                    return;
+                case VirtualKey.Number0:
+                    ViewModel.ZoomResetCommand.Execute(null);
+                    return;
+                case >= VirtualKey.Number1 and <= VirtualKey.Number8:
+                    ViewModel.TabManager.SelectTabByIndex((int)key - (int)VirtualKey.Number1);
+                    return;
+                case VirtualKey.Number9:
+                    ViewModel.TabManager.SelectTabByIndex(int.MaxValue);
+                    return;
+            }
+        }
+        else if (modifiers == (VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift))
+        {
+            switch (key)
+            {
+                case VirtualKey.N:
+                    _openPrivateWindowAction();
+                    return;
+                case VirtualKey.T:
+                    ViewModel.ReopenClosedTabCommand.Execute(null);
+                    return;
+                case VirtualKey.D:
+                    ViewModel.DuplicateActiveTabCommand.Execute(null);
+                    return;
+                case VirtualKey.O:
+                    _ = ShowLibraryDialogAsync("bookmarks");
+                    return;
+                case VirtualKey.Delete:
+                    _ = ShowPrivacyDialogAsync();
+                    return;
+                case VirtualKey.Tab:
+                case VirtualKey.PageUp:
+                    ViewModel.TabManager.SelectPreviousTab();
+                    return;
+            }
+        }
+        else if (modifiers == VirtualKeyModifiers.Menu)
+        {
+            switch (key)
+            {
+                case VirtualKey.D:
+                    FocusAddressBar();
+                    return;
+                case VirtualKey.Left:
+                    ViewModel.GoBackCommand.Execute(null);
+                    return;
+                case VirtualKey.Right:
+                    ViewModel.GoForwardCommand.Execute(null);
+                    return;
+            }
+        }
+        else if (modifiers == (VirtualKeyModifiers.Control | VirtualKeyModifiers.Menu) && key == VirtualKey.R)
+        {
+            ViewModel.ToggleReaderModeCommand.Execute(null);
+        }
+        else if (modifiers == VirtualKeyModifiers.None && key is VirtualKey.F5 or VirtualKey.F11)
+        {
+            if (key == VirtualKey.F5)
+                ViewModel.ReloadOrStopCommand.Execute(null);
+            else
+                ViewModel.ToggleFullScreenCommand.Execute(null);
+        }
     }
 
     private void FocusAddressBar()
@@ -505,6 +623,7 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.FindStatusText = total == 0 ? "0 / 0" : $"{activeIdx + 1} / {total}";
         });
+        host.ShellShortcutPressed += (_, k, mods) => DispatcherQueue.TryEnqueue(() => HandleShellShortcut(k, mods));
         host.ProcessCrashed += (_, kind) => DispatcherQueue.TryEnqueue(() =>
         {
             ViewModel.ShowNavigationError(tab, new ErrorPageInfo(
@@ -572,10 +691,15 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        host?.ResumeIfSuspended();
         if (host is not null)
         {
+            bool wasSuspended = host.IsSuspended || active.LifecycleState == TabLifecycleState.Suspended;
+            host.ResumeIfSuspended();
             active.LifecycleState = TabLifecycleState.Active;
+            if (wasSuspended)
+            {
+                _ = _lifecycleCoordinator.RestoreNormalPowerForTabAsync(host, active.Url);
+            }
         }
 
         ApplySplitLayout();
@@ -658,6 +782,11 @@ public sealed partial class MainWindow : Window
             Grid.SetColumnSpan(SplitDividerBar, 1);
             Grid.SetRow(SplitDividerBar, 0);
             Grid.SetRowSpan(SplitDividerBar, 3);
+
+            Grid.SetColumn(SplitPrimaryFocusBar, 0);
+            Grid.SetRow(SplitPrimaryFocusBar, 0);
+            Grid.SetColumn(SplitSecondaryFocusBar, 2);
+            Grid.SetRow(SplitSecondaryFocusBar, 0);
         }
         else
         {
@@ -672,6 +801,11 @@ public sealed partial class MainWindow : Window
             Grid.SetColumnSpan(SplitDividerBar, 3);
             Grid.SetRow(SplitDividerBar, 1);
             Grid.SetRowSpan(SplitDividerBar, 1);
+
+            Grid.SetColumn(SplitPrimaryFocusBar, 0);
+            Grid.SetRow(SplitPrimaryFocusBar, 0);
+            Grid.SetColumn(SplitSecondaryFocusBar, 0);
+            Grid.SetRow(SplitSecondaryFocusBar, 2);
         }
 
         foreach (var (id, host) in _tabHosts)
@@ -884,6 +1018,7 @@ public sealed partial class MainWindow : Window
             RequestedTheme = RootGrid.RequestedTheme
         };
         await dialog.ShowAsync();
+        ViewModel.RefreshQuickPins();
     }
 
     private async Task ShowPrivacyDialogAsync()
@@ -912,6 +1047,7 @@ public sealed partial class MainWindow : Window
             RequestedTheme = RootGrid.RequestedTheme
         };
         await dialog.ShowAsync();
+        ViewModel.RefreshSiteShieldState(tab, host);
     }
 
     private async Task ShowSettingsDialogAsync()
@@ -1107,6 +1243,82 @@ public sealed partial class MainWindow : Window
             tab.LifecycleState = TabLifecycleState.Unloaded;
             ViewModel.Sidebar.RefreshFromManager();
             SyncActiveTabDisplay();
+        }
+    }
+
+    private async void QuickPin_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string url } && !string.IsNullOrWhiteSpace(url))
+        {
+            await ViewModel.SubmitAddressAsync(url);
+        }
+    }
+
+    private void SiteShieldFlyout_Opening(object sender, object e)
+    {
+        var tab = ViewModel.FocusedTargetTab;
+        WebView2TabHost? host = null;
+        if (tab is not null)
+        {
+            _tabHosts.TryGetValue(tab.Id, out host);
+        }
+        ViewModel.RefreshSiteShieldState(tab, host);
+    }
+
+    private void SiteShieldMorePrivacy_Click(object sender, RoutedEventArgs e)
+    {
+        SiteShieldFlyout.Hide();
+        ViewModel.OpenPrivacyDialogCommand.Execute(null);
+    }
+
+    private void CommandPaletteBackdrop_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (Equals(e.OriginalSource, CommandPaletteOverlay))
+        {
+            ViewModel.CloseCommandPaletteCommand.Execute(null);
+        }
+    }
+
+    private void CommandPaletteInput_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape)
+        {
+            e.Handled = true;
+            ViewModel.CloseCommandPaletteCommand.Execute(null);
+            return;
+        }
+
+        if (e.Key == VirtualKey.Down && ViewModel.PaletteItems.Count > 0)
+        {
+            e.Handled = true;
+            CommandPaletteList.SelectedIndex = Math.Min(ViewModel.PaletteItems.Count - 1, CommandPaletteList.SelectedIndex + 1);
+            return;
+        }
+
+        if (e.Key == VirtualKey.Up && ViewModel.PaletteItems.Count > 0)
+        {
+            e.Handled = true;
+            CommandPaletteList.SelectedIndex = Math.Max(0, CommandPaletteList.SelectedIndex - 1);
+            return;
+        }
+
+        if (e.Key == VirtualKey.Enter)
+        {
+            e.Handled = true;
+            var selected = CommandPaletteList.SelectedItem as CommandPaletteEntry
+                ?? ViewModel.PaletteItems.FirstOrDefault();
+            if (selected is not null)
+            {
+                ViewModel.ExecutePaletteEntry(selected);
+            }
+        }
+    }
+
+    private void CommandPaletteList_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is CommandPaletteEntry entry)
+        {
+            ViewModel.ExecutePaletteEntry(entry);
         }
     }
 }

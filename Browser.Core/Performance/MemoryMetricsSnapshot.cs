@@ -18,7 +18,8 @@ public sealed record ProcessMemoryEntry(
     string ProcessName,
     BrowserProcessRole Role,
     long WorkingSetBytes,
-    long PrivateBytes);
+    long PrivateBytes,
+    string AssociatedTabsLabel = "");
 
 public sealed record MemoryMetricsSnapshot(
     DateTimeOffset CapturedUtc,

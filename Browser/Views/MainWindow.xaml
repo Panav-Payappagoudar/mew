@@ -4,6 +4,7 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:views="using:Browser.Views"
     xmlns:nav="using:Browser.Core.Navigation"
+    xmlns:vm="using:Browser.ViewModels"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
@@ -109,6 +110,7 @@
                         </Border>
 
                         <Button
+                            x:Name="SiteShieldButton"
                             Grid.Column="1"
                             Height="24"
                             Padding="6,0"
@@ -116,8 +118,7 @@
                             CornerRadius="4"
                             Background="Transparent"
                             BorderThickness="0"
-                            Command="{x:Bind ViewModel.OpenPrivacyDialogCommand}"
-                            ToolTipService.ToolTip="Privacy &amp; Tracker Blocking">
+                            ToolTipService.ToolTip="Site Security &amp; Tracker Blocking">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                                 <FontIcon Glyph="&#xE83D;" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                                 <TextBlock
@@ -127,6 +128,51 @@
                                     Visibility="{x:Bind ViewModel.ShowBlockedCountBadge, Mode=OneWay}"
                                     VerticalAlignment="Center" />
                             </StackPanel>
+                            <Button.Flyout>
+                                <Flyout x:Name="SiteShieldFlyout" Placement="BottomEdgeAlignedLeft" Opening="SiteShieldFlyout_Opening">
+                                    <StackPanel Width="280" Spacing="10" Padding="2">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock
+                                                Text="{x:Bind ViewModel.SiteHostLabel, Mode=OneWay}"
+                                                FontSize="13.5"
+                                                FontWeight="SemiBold"
+                                                Foreground="{ThemeResource TextPrimaryBrush}"
+                                                TextTrimming="CharacterEllipsis" />
+                                            <TextBlock
+                                                Text="{x:Bind ViewModel.SiteSecurityLabel, Mode=OneWay}"
+                                                FontSize="11.5"
+                                                Foreground="{ThemeResource TextSecondaryBrush}" />
+                                        </StackPanel>
+
+                                        <Border Height="1" Background="{ThemeResource HairlineBorderBrush}" />
+
+                                        <TextBlock
+                                            Text="{x:Bind ViewModel.SiteShieldSummary, Mode=OneWay}"
+                                            FontSize="12"
+                                            Foreground="{ThemeResource TextPrimaryBrush}"
+                                            TextWrapping="Wrap" />
+
+                                        <Button
+                                            Content="{x:Bind ViewModel.SiteAllowlistButtonText, Mode=OneWay}"
+                                            HorizontalAlignment="Stretch"
+                                            Command="{x:Bind ViewModel.ToggleCurrentSiteAllowlistCommand}"
+                                            Visibility="{x:Bind ViewModel.HasActiveSiteHost, Mode=OneWay}" />
+
+                                        <TextBlock
+                                            Text="{x:Bind ViewModel.SitePermissionsSummary, Mode=OneWay}"
+                                            FontSize="11"
+                                            Foreground="{ThemeResource TextMutedBrush}"
+                                            TextWrapping="Wrap" />
+
+                                        <Border Height="1" Background="{ThemeResource HairlineBorderBrush}" />
+
+                                        <Button
+                                            Content="Full Privacy &amp; Clear Data..."
+                                            HorizontalAlignment="Stretch"
+                                            Click="SiteShieldMorePrivacy_Click" />
+                                    </StackPanel>
+                                </Flyout>
+                            </Button.Flyout>
                         </Button>
 
                         <TextBox
@@ -236,6 +282,8 @@
                     <FontIcon Glyph="&#xE712;" FontSize="13" />
                     <Button.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedRight">
+                            <MenuFlyoutItem Text="Command Palette (Ctrl+K)" Command="{x:Bind ViewModel.OpenCommandPaletteCommand}" />
+                            <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="New Tab (Ctrl+T)" Command="{x:Bind ViewModel.OpenNewTabCommand}" />
                             <MenuFlyoutItem Text="New Private Window (Ctrl+Shift+N)" Command="{x:Bind ViewModel.OpenNewPrivateWindowCommand}" />
                             <MenuFlyoutItem Text="Duplicate Tab" Command="{x:Bind ViewModel.DuplicateActiveTabCommand}" />
@@ -312,8 +360,18 @@
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Button x:Name="FocusPrimaryPaneBtn" Padding="8,3" CornerRadius="4" FontSize="11.5" Click="FocusPrimaryPaneBtn_Click" Content="Left / Primary" />
-                            <Button x:Name="FocusSecondaryPaneBtn" Padding="8,3" CornerRadius="4" FontSize="11.5" Click="FocusSecondaryPaneBtn_Click" Content="Right / Secondary" />
+                            <Button x:Name="FocusPrimaryPaneBtn" Padding="8,3" CornerRadius="4" FontSize="11.5" Click="FocusPrimaryPaneBtn_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Ellipse Width="6" Height="6" Fill="{ThemeResource AccentBrush}" Visibility="{x:Bind ViewModel.IsPrimaryPaneFocused, Mode=OneWay}" />
+                                    <TextBlock Text="Left / Primary" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="FocusSecondaryPaneBtn" Padding="8,3" CornerRadius="4" FontSize="11.5" Click="FocusSecondaryPaneBtn_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <Ellipse Width="6" Height="6" Fill="{ThemeResource AccentBrush}" Visibility="{x:Bind ViewModel.IsSecondaryPaneFocused, Mode=OneWay}" />
+                                    <TextBlock Text="Right / Secondary" />
+                                </StackPanel>
+                            </Button>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
                             <Button Padding="8,3" CornerRadius="4" FontSize="11.5" Content="Layout" Command="{x:Bind ViewModel.ToggleSplitOrientationCommand}" />
@@ -345,6 +403,26 @@
                             PointerPressed="SplitDividerBar_PointerPressed"
                             PointerMoved="SplitDividerBar_PointerMoved"
                             PointerReleased="SplitDividerBar_PointerReleased" />
+
+                        <!-- Active Split Pane Top Focus Bars -->
+                        <Border
+                            x:Name="SplitPrimaryFocusBar"
+                            Height="3"
+                            VerticalAlignment="Top"
+                            HorizontalAlignment="Stretch"
+                            Background="{ThemeResource AccentBrush}"
+                            IsHitTestVisible="False"
+                            Canvas.ZIndex="2"
+                            Visibility="{x:Bind ViewModel.IsSplitPrimaryFocused, Mode=OneWay}" />
+                        <Border
+                            x:Name="SplitSecondaryFocusBar"
+                            Height="3"
+                            VerticalAlignment="Top"
+                            HorizontalAlignment="Stretch"
+                            Background="{ThemeResource AccentBrush}"
+                            IsHitTestVisible="False"
+                            Canvas.ZIndex="2"
+                            Visibility="{x:Bind ViewModel.IsSplitSecondaryFocused, Mode=OneWay}" />
                     </Grid>
 
                     <!-- Lightweight Native Start Page -->
@@ -353,7 +431,7 @@
                         Background="{ThemeResource ShellBackgroundBrush}"
                         Visibility="{x:Bind ViewModel.IsStartPageVisible, Mode=OneWay}">
                         <StackPanel
-                            MaxWidth="520"
+                            MaxWidth="640"
                             VerticalAlignment="Center"
                             HorizontalAlignment="Center"
                             Spacing="18"
@@ -371,6 +449,8 @@
                                 Foreground="{ThemeResource TextSecondaryBrush}"
                                 HorizontalAlignment="Center" />
                             <Border
+                                Width="500"
+                                HorizontalAlignment="Center"
                                 CornerRadius="8"
                                 Background="{ThemeResource SurfaceElevatedBrush}"
                                 BorderBrush="{ThemeResource HairlineBorderBrush}"
@@ -399,6 +479,62 @@
                                         KeyDown="StartSearchBox_KeyDown" />
                                 </Grid>
                             </Border>
+
+                            <StackPanel
+                                Spacing="8"
+                                Margin="0,6,0,0"
+                                Visibility="{x:Bind ViewModel.HasQuickPins, Mode=OneWay}">
+                                <TextBlock
+                                    Text="Quick pins"
+                                    FontSize="11.5"
+                                    FontWeight="SemiBold"
+                                    Foreground="{ThemeResource TextMutedBrush}"
+                                    HorizontalAlignment="Center" />
+                                <ItemsControl ItemsSource="{x:Bind ViewModel.QuickPins}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:QuickPinItem">
+                                            <Button
+                                                Width="112"
+                                                Padding="10,8"
+                                                CornerRadius="7"
+                                                Background="{ThemeResource SurfaceElevatedBrush}"
+                                                BorderBrush="{ThemeResource HairlineBorderBrush}"
+                                                BorderThickness="1"
+                                                Tag="{x:Bind Url}"
+                                                Click="QuickPin_Click"
+                                                ToolTipService.ToolTip="{x:Bind Url}">
+                                                <StackPanel Spacing="4" HorizontalAlignment="Stretch">
+                                                    <Border
+                                                        Width="24"
+                                                        Height="24"
+                                                        CornerRadius="6"
+                                                        Background="{ThemeResource AccentSubtleBrush}"
+                                                        HorizontalAlignment="Center">
+                                                        <TextBlock
+                                                            Text="{x:Bind InitialGlyph}"
+                                                            FontSize="12"
+                                                            FontWeight="SemiBold"
+                                                            Foreground="{ThemeResource AccentBrush}"
+                                                            HorizontalAlignment="Center"
+                                                            VerticalAlignment="Center" />
+                                                    </Border>
+                                                    <TextBlock
+                                                        Text="{x:Bind Title}"
+                                                        FontSize="11.5"
+                                                        Foreground="{ThemeResource TextPrimaryBrush}"
+                                                        TextTrimming="CharacterEllipsis"
+                                                        HorizontalAlignment="Center" />
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
                         </StackPanel>
                     </Grid>
 
@@ -551,6 +687,84 @@
                             </ListView.ItemTemplate>
                         </ListView>
                     </Border>
+
+                    <!-- Command Palette (Ctrl+K) Overlay -->
+                    <Grid
+                        x:Name="CommandPaletteOverlay"
+                        Background="#66000000"
+                        Visibility="{x:Bind ViewModel.IsCommandPaletteOpen, Mode=OneWay}"
+                        PointerPressed="CommandPaletteBackdrop_PointerPressed">
+                        <Border
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Top"
+                            Width="540"
+                            MaxHeight="420"
+                            Margin="0,36,0,0"
+                            CornerRadius="10"
+                            Background="{ThemeResource SurfaceElevatedBrush}"
+                            BorderBrush="{ThemeResource HairlineBorderBrush}"
+                            BorderThickness="1">
+                            <Grid RowSpacing="4" Padding="8">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="1" />
+                                    <RowDefinition Height="*" />
+                                </Grid.RowDefinitions>
+
+                                <Grid Grid.Row="0" ColumnSpacing="8" Padding="4,2">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <FontIcon Glyph="&#xE721;" FontSize="14" Foreground="{ThemeResource TextMutedBrush}" VerticalAlignment="Center" />
+                                    <TextBox
+                                        x:Name="CommandPaletteInput"
+                                        Grid.Column="1"
+                                        Text="{x:Bind ViewModel.CommandPaletteQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                        PlaceholderText="Jump to tab, bookmark, history, or action..."
+                                        BorderThickness="0"
+                                        Background="Transparent"
+                                        FontSize="13.5"
+                                        KeyDown="CommandPaletteInput_KeyDown" />
+                                    <Border
+                                        Grid.Column="2"
+                                        Padding="6,2"
+                                        CornerRadius="4"
+                                        Background="{ThemeResource SurfaceHoverBrush}"
+                                        VerticalAlignment="Center">
+                                        <TextBlock Text="Esc" FontSize="10.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                    </Border>
+                                </Grid>
+
+                                <Border Grid.Row="1" Background="{ThemeResource HairlineBorderBrush}" />
+
+                                <ListView
+                                    x:Name="CommandPaletteList"
+                                    Grid.Row="2"
+                                    ItemsSource="{x:Bind ViewModel.PaletteItems}"
+                                    SelectionMode="Single"
+                                    IsItemClickEnabled="True"
+                                    ItemClick="CommandPaletteList_ItemClick">
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:CommandPaletteEntry">
+                                            <Grid Padding="10,7" ColumnSpacing="10">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel Grid.Column="0" Spacing="1">
+                                                    <TextBlock Text="{x:Bind Title}" FontSize="13" Foreground="{ThemeResource TextPrimaryBrush}" TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{x:Bind Subtitle}" FontSize="11" Foreground="{ThemeResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="{x:Bind ShortcutHint}" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                            </Grid>
+                        </Border>
+                    </Grid>
                 </Grid>
             </Grid>
         </Grid>

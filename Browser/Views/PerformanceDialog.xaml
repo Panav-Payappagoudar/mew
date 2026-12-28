@@ -9,9 +9,9 @@
     PrimaryButtonText="Close"
     DefaultButton="Primary">
 
-    <StackPanel Spacing="14" MinWidth="460" Padding="0,4,0,0">
+    <StackPanel Spacing="12" MinWidth="500" Padding="0,4,0,0">
         <!-- Aggregate summary -->
-        <Grid ColumnSpacing="12">
+        <Grid ColumnSpacing="10">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="*" />
@@ -44,13 +44,36 @@
         </Grid>
 
         <!-- Role Breakdown -->
-        <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+        <Border Padding="10" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+            <StackPanel Spacing="4">
+                <TextBlock Text="Process Role Summary (Private Commit)" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                <TextBlock x:Name="BreakdownBrowserText" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+                <TextBlock x:Name="BreakdownRendererText" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+                <TextBlock x:Name="BreakdownGpuText" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+                <TextBlock x:Name="BreakdownUtilityText" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Per-Process & Tab Frame Attribution -->
+        <Border Padding="10" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
             <StackPanel Spacing="6">
-                <TextBlock Text="Process Breakdown (Private Commit)" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
-                <TextBlock x:Name="BreakdownBrowserText" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
-                <TextBlock x:Name="BreakdownRendererText" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
-                <TextBlock x:Name="BreakdownGpuText" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
-                <TextBlock x:Name="BreakdownUtilityText" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                <TextBlock Text="Live Processes &amp; Tab Attribution" FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                <ListView x:Name="ProcessList" MaxHeight="160" SelectionMode="None">
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Padding="2,3" ColumnSpacing="8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="105" />
+                                    <ColumnDefinition Width="70" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" Text="{Binding RoleLabel}" FontSize="11.5" FontWeight="Medium" />
+                                <TextBlock Grid.Column="1" Text="{Binding MemoryLabel}" FontSize="11.5" Foreground="{ThemeResource AccentBrush}" />
+                                <TextBlock Grid.Column="2" Text="{Binding DetailLabel}" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
             </StackPanel>
         </Border>
 

@@ -1,5 +1,8 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
+using Browser.Core.Performance;
 using Browser.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -8,6 +11,13 @@ namespace Browser.Views;
 
 public sealed partial class PerformanceDialog : ContentDialog
 {
+    public sealed class ProcessRowDisplay
+    {
+        public string RoleLabel { get; init; } = string.Empty;
+        public string MemoryLabel { get; init; } = string.Empty;
+        public string DetailLabel { get; init; } = string.Empty;
+    }
+
     private readonly ProcessMemoryProfiler _profiler;
     private readonly TabLifecycleCoordinator _lifecycle;
     private readonly Func<int> _liveHostCountProvider;
@@ -21,12 +31,12 @@ public sealed partial class PerformanceDialog : ContentDialog
         _lifecycle = lifecycle;
         _liveHostCountProvider = liveHostCountProvider;
         InitializeComponent();
-        RefreshMetrics();
+        Loaded += async (_, _) => await RefreshMetricsAsync();
     }
 
-    private void RefreshMetrics()
+    private async Task RefreshMetricsAsync()
     {
-        var snap = _profiler.CaptureSnapshot(_liveHostCountProvider());
+        var snap = await _profiler.CaptureSnapshotAsync(_liveHostCountProvider());
         AppMemoryText.Text = FormatMb(snap.HostPrivateBytes);
         AppWsText.Text = $"Working Set: {FormatMb(snap.HostWorkingSetBytes)}";
         WebViewMemoryText.Text = FormatMb(snap.TotalWebViewPrivateBytes);
@@ -38,7 +48,30 @@ public sealed partial class PerformanceDialog : ContentDialog
         BreakdownRendererText.Text = $"Renderer Processes ({snap.RendererProcessCount}): {FormatMb(snap.WebViewRendererBytes)}";
         BreakdownGpuText.Text = $"GPU Process: {FormatMb(snap.WebViewGpuBytes)}";
         BreakdownUtilityText.Text = $"Utility & Other Helpers: {FormatMb(snap.WebViewUtilityBytes + snap.WebViewOtherBytes)}";
+
+        var rows = snap.Processes
+            .OrderByDescending(p => p.PrivateBytes)
+            .Select(p => new ProcessRowDisplay
+            {
+                RoleLabel = FormatRole(p.Role),
+                MemoryLabel = FormatMb(p.PrivateBytes),
+                DetailLabel = string.IsNullOrWhiteSpace(p.AssociatedTabsLabel)
+                    ? $"PID {p.ProcessId}"
+                    : $"{p.AssociatedTabsLabel} (PID {p.ProcessId})"
+            })
+            .ToList();
+        ProcessList.ItemsSource = rows;
     }
+
+    private static string FormatRole(BrowserProcessRole role) => role switch
+    {
+        BrowserProcessRole.HostApplication => "Mew Shell",
+        BrowserProcessRole.WebViewBrowser => "Browser Core",
+        BrowserProcessRole.WebViewRenderer => "Renderer",
+        BrowserProcessRole.WebViewGpu => "GPU Process",
+        BrowserProcessRole.WebViewUtility => "Utility",
+        _ => "Helper"
+    };
 
     private static string FormatMb(long bytes) => $"{bytes / (1024.0 * 1024.0):F1} MB";
 
@@ -46,10 +79,10 @@ public sealed partial class PerformanceDialog : ContentDialog
     {
         int count = await _lifecycle.SuspendAllEligibleBackgroundTabsAsync();
         ActionStatusText.Text = count > 0
-            ? $"Suspended {count} eligible background tab(s)."
+            ? $"Suspended {count} eligible background tab(s) with Windows EcoQoS."
             : "No eligible background tabs needed suspension.";
         await Task.Delay(300);
-        RefreshMetrics();
+        await RefreshMetricsAsync();
     }
 
     private async void DiscardNowButton_Click(object sender, RoutedEventArgs e)
@@ -60,11 +93,11 @@ public sealed partial class PerformanceDialog : ContentDialog
             ? $"Released {count} inactive WebView2 instance(s) and trimmed working set."
             : "Trimmed application working set (no inactive WebViews eligible for release).";
         await Task.Delay(400);
-        RefreshMetrics();
+        await RefreshMetricsAsync();
     }
 
-    private void RefreshButton_Click(object sender, RoutedEventArgs e)
+    private async void RefreshButton_Click(object sender, RoutedEventArgs e)
     {
-        RefreshMetrics();
+        await RefreshMetricsAsync();
     }
 }

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using Browser.BrowserEngine;
 using Browser.Core.Performance;
 using Browser.Core.Tabs;
@@ -25,51 +27,126 @@ public sealed class ProcessMemoryProfiler
     public MemoryMetricsSnapshot CaptureSnapshot(int liveWebViewCount)
     {
         var entries = new List<ProcessMemoryEntry>();
+        AddSelfEntry(entries);
 
-        // 1. Measure Host WinUI 3 application process
-        using (var self = Process.GetCurrentProcess())
-        {
-            var (ws, priv) = QueryProcessMemory(self);
-            entries.Add(new ProcessMemoryEntry(
-                self.Id,
-                self.ProcessName,
-                BrowserProcessRole.HostApplication,
-                ws,
-                priv));
-        }
-
-        // 2. Measure WebView2 processes owned specifically by Mew's CoreWebView2Environment
         if (_environmentService.CurrentEnvironment is { } env)
         {
             try
             {
-                var infos = env.GetProcessInfos();
-                foreach (var info in infos)
+                foreach (var info in env.GetProcessInfos())
                 {
-                    int pid = (int)info.ProcessId;
-                    try
-                    {
-                        using var proc = Process.GetProcessById(pid);
-                        var (ws, priv) = QueryProcessMemory(proc);
-                        entries.Add(new ProcessMemoryEntry(
-                            pid,
-                            proc.ProcessName,
-                            MapRole(info.Kind),
-                            ws,
-                            priv));
-                    }
-                    catch
-                    {
-                        // Process may have exited concurrently
-                    }
+                    AddProcessEntry(entries, (int)info.ProcessId, info.Kind, string.Empty);
                 }
             }
             catch
             {
-                // Environment may be closing
             }
         }
 
+        return BuildSnapshot(entries, liveWebViewCount);
+    }
+
+    public async Task<MemoryMetricsSnapshot> CaptureSnapshotAsync(int liveWebViewCount)
+    {
+        var entries = new List<ProcessMemoryEntry>();
+        AddSelfEntry(entries);
+
+        if (_environmentService.CurrentEnvironment is { } env)
+        {
+            try
+            {
+                var extended = await env.GetProcessExtendedInfosAsync();
+                foreach (var ext in extended)
+                {
+                    var info = ext.ProcessInfo;
+                    var label = BuildFrameAttributionLabel(info.Kind, ext.AssociatedFrameInfos);
+                    AddProcessEntry(entries, (int)info.ProcessId, info.Kind, label);
+                }
+            }
+            catch
+            {
+                return CaptureSnapshot(liveWebViewCount);
+            }
+        }
+
+        return BuildSnapshot(entries, liveWebViewCount);
+    }
+
+    private string BuildFrameAttributionLabel(
+        CoreWebView2ProcessKind kind,
+        IReadOnlyList<CoreWebView2FrameInfo>? frames)
+    {
+        if (kind != CoreWebView2ProcessKind.Renderer || frames is null || frames.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var hosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var matchedTitles = new List<string>();
+
+        foreach (var f in frames)
+        {
+            if (Uri.TryCreate(f.Source, UriKind.Absolute, out var frameUri) && !string.IsNullOrEmpty(frameUri.Host))
+            {
+                hosts.Add(frameUri.Host);
+                var tab = _tabManager.Tabs.FirstOrDefault(t =>
+                    !string.IsNullOrWhiteSpace(t.Url) &&
+                    Uri.TryCreate(t.Url, UriKind.Absolute, out var tabUri) &&
+                    string.Equals(tabUri.Host, frameUri.Host, StringComparison.OrdinalIgnoreCase));
+
+                if (tab is not null && !matchedTitles.Contains(tab.Title))
+                {
+                    matchedTitles.Add(tab.Title);
+                }
+            }
+        }
+
+        if (matchedTitles.Count > 0)
+        {
+            return string.Join(", ", matchedTitles.Take(2));
+        }
+
+        return hosts.Count > 0 ? string.Join(", ", hosts.Take(2)) : string.Empty;
+    }
+
+    private static void AddSelfEntry(List<ProcessMemoryEntry> entries)
+    {
+        using var self = Process.GetCurrentProcess();
+        var (ws, priv) = QueryProcessMemory(self);
+        entries.Add(new ProcessMemoryEntry(
+            self.Id,
+            self.ProcessName,
+            BrowserProcessRole.HostApplication,
+            ws,
+            priv,
+            "Native WinUI 3 Shell"));
+    }
+
+    private static void AddProcessEntry(
+        List<ProcessMemoryEntry> entries,
+        int pid,
+        CoreWebView2ProcessKind kind,
+        string label)
+    {
+        try
+        {
+            using var proc = Process.GetProcessById(pid);
+            var (ws, priv) = QueryProcessMemory(proc);
+            entries.Add(new ProcessMemoryEntry(
+                pid,
+                proc.ProcessName,
+                MapRole(kind),
+                ws,
+                priv,
+                label));
+        }
+        catch
+        {
+        }
+    }
+
+    private MemoryMetricsSnapshot BuildSnapshot(List<ProcessMemoryEntry> entries, int liveWebViewCount)
+    {
         int totalTabs = _tabManager.Tabs.Count;
         int suspended = 0;
         int unloadedOrDiscarded = 0;
@@ -105,7 +182,6 @@ public sealed class ProcessMemoryProfiler
         }
         catch
         {
-            // Ignore working set trim failure
         }
     }
 
@@ -133,7 +209,6 @@ public sealed class ProcessMemoryProfiler
         }
         catch
         {
-            // Fallback below
         }
 
         process.Refresh();

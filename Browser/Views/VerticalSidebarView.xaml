@@ -3,6 +3,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:vm="using:Browser.ViewModels"
+    xmlns:ui="using:Browser.UI"
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d">
@@ -124,6 +125,56 @@
                 </Grid>
             </Grid>
         </DataTemplate>
+
+        <DataTemplate x:Key="GroupHeaderTemplate" x:DataType="vm:SidebarGroupHeaderViewModel">
+            <Grid
+                Height="26"
+                Margin="8,6,8,2"
+                Padding="6,0"
+                CornerRadius="5"
+                Background="{ThemeResource SurfaceElevatedBrush}"
+                BorderBrush="{ThemeResource HairlineBorderBrush}"
+                BorderThickness="1"
+                RightTapped="GroupHeader_RightTapped"
+                ToolTipService.ToolTip="{x:Bind HeaderLabel, Mode=OneWay}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Ellipse
+                    Grid.Column="0"
+                    Width="7"
+                    Height="7"
+                    Fill="{x:Bind AccentBrush, Mode=OneWay}"
+                    VerticalAlignment="Center" />
+
+                <TextBlock
+                    Grid.Column="1"
+                    Margin="7,0,4,0"
+                    Text="{x:Bind HeaderLabel, Mode=OneWay}"
+                    FontSize="11"
+                    FontWeight="SemiBold"
+                    Foreground="{ThemeResource TextSecondaryBrush}"
+                    VerticalAlignment="Center"
+                    TextTrimming="CharacterEllipsis"
+                    Visibility="{x:Bind IsExpanded, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+
+                <FontIcon
+                    Grid.Column="2"
+                    Glyph="{x:Bind ChevronGlyph, Mode=OneWay}"
+                    FontSize="9"
+                    Foreground="{ThemeResource TextMutedBrush}"
+                    VerticalAlignment="Center"
+                    Visibility="{x:Bind IsExpanded, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+            </Grid>
+        </DataTemplate>
+
+        <ui:SidebarRowTemplateSelector
+            x:Key="SidebarRowSelector"
+            TabTemplate="{StaticResource SidebarTabTemplate}"
+            GroupHeaderTemplate="{StaticResource GroupHeaderTemplate}" />
     </UserControl.Resources>
 
     <Border
@@ -137,6 +188,7 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <!-- Top Sidebar Header: Spaces Switcher + New Tab + Collapse/Expand -->
@@ -148,7 +200,6 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
 
-                    <!-- Spaces selector pill -->
                     <Button
                         x:Name="SpaceSwitcherBtn"
                         Grid.Column="0"
@@ -246,12 +297,12 @@
                     Background="{ThemeResource HairlineBorderBrush}" />
             </StackPanel>
 
-            <!-- Scrollable Regular Vertical Tabs -->
+            <!-- Scrollable Regular Vertical Tabs & Collapsible Group Headers -->
             <ListView
                 x:Name="RegularTabsList"
                 Grid.Row="2"
-                ItemsSource="{x:Bind ViewModel.RegularTabs}"
-                ItemTemplate="{StaticResource SidebarTabTemplate}"
+                ItemsSource="{x:Bind ViewModel.RegularRows}"
+                ItemTemplateSelector="{StaticResource SidebarRowSelector}"
                 ItemContainerStyle="{StaticResource SidebarTabListViewItemStyle}"
                 SelectionMode="None"
                 IsItemClickEnabled="True"
@@ -268,9 +319,33 @@
                 </ListView.ItemContainerTransitions>
             </ListView>
 
-            <!-- Bottom Utility Bar: Reopen Closed, Library shortcuts, Performance -->
+            <!-- Inline Download Progress Strip -->
             <Border
                 Grid.Row="3"
+                Margin="8,2,8,4"
+                Padding="8,6"
+                CornerRadius="6"
+                Background="{ThemeResource SurfaceElevatedBrush}"
+                BorderBrush="{ThemeResource HairlineBorderBrush}"
+                BorderThickness="1"
+                Visibility="{x:Bind ViewModel.HasActiveDownload, Mode=OneWay, Converter={StaticResource BoolToVis}}">
+                <StackPanel Spacing="4">
+                    <TextBlock
+                        Text="{x:Bind ViewModel.ActiveDownloadLabel, Mode=OneWay}"
+                        FontSize="11"
+                        Foreground="{ThemeResource TextSecondaryBrush}"
+                        TextTrimming="CharacterEllipsis"
+                        Visibility="{x:Bind ViewModel.IsExpanded, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
+                    <ProgressBar
+                        Minimum="0"
+                        Maximum="100"
+                        Value="{x:Bind ViewModel.ActiveDownloadPercent, Mode=OneWay}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Bottom Utility Bar: Library shortcuts, Reopen Closed -->
+            <Border
+                Grid.Row="4"
                 BorderBrush="{ThemeResource HairlineBorderBrush}"
                 BorderThickness="0,1,0,0"
                 Padding="8,6">

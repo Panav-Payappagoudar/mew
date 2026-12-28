@@ -55,6 +55,18 @@
                     <TextBox x:Name="DownloadFolderBox" Header="Download Folder (leave blank for Windows Downloads)" PlaceholderText="Default Windows Downloads folder" />
                 </StackPanel>
             </Border>
+
+            <!-- Updates -->
+            <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                <StackPanel Spacing="8">
+                    <TextBlock Text="Updates &amp; About Mew" FontSize="13" FontWeight="SemiBold" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <Button x:Name="CheckUpdatesBtn" Content="Check for Updates" Click="CheckUpdatesBtn_Click" />
+                        <Button x:Name="OpenReleasePageBtn" Content="Open Download Page" Visibility="Collapsed" Click="OpenReleasePageBtn_Click" />
+                    </StackPanel>
+                    <TextBlock x:Name="UpdateResultText" Text="Version 1.1.0" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
         </StackPanel>
     </ScrollViewer>
 </ContentDialog>

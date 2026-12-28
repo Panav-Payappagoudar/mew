@@ -9,6 +9,7 @@ public sealed class AppPaths
     public string DatabasePath { get; }
     public string WebView2UserDataDirectory { get; }
     public string FilterListsDirectory { get; }
+    public string FaviconsDirectory { get; }
     public string LogsDirectory { get; }
     public string DownloadsFallbackDirectory { get; }
     public string CrashLockFilePath { get; }
@@ -24,6 +25,7 @@ public sealed class AppPaths
         DatabasePath = Path.Combine(BaseDataDirectory, "mew.db");
         WebView2UserDataDirectory = Path.Combine(BaseDataDirectory, "WebView2");
         FilterListsDirectory = Path.Combine(BaseDataDirectory, "FilterLists");
+        FaviconsDirectory = Path.Combine(BaseDataDirectory, "Favicons");
         LogsDirectory = Path.Combine(BaseDataDirectory, "Logs");
         CrashLockFilePath = Path.Combine(BaseDataDirectory, "running.lock");
         DownloadsFallbackDirectory = Path.Combine(
@@ -36,6 +38,7 @@ public sealed class AppPaths
         Directory.CreateDirectory(BaseDataDirectory);
         Directory.CreateDirectory(WebView2UserDataDirectory);
         Directory.CreateDirectory(FilterListsDirectory);
+        Directory.CreateDirectory(FaviconsDirectory);
         Directory.CreateDirectory(LogsDirectory);
     }
 }
