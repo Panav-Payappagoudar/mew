@@ -45,8 +45,12 @@ dotnet test Tests\Browser.Tests\Browser.Tests.csproj -c Release -p:Platform=x64
 # Publish framework-dependent Win64 binary
 dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained false -p:Platform=x64 -o artifacts\publish\win-x64
 
-# Build Windows Installer (Inno Setup -> artifacts\installer\MewBrowserSetup-win-x64.exe)
+# Build Windows Installer (Lightweight 8.54 MB -> artifacts\installer\MewBrowserSetup-win-x64.exe)
 & "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\MewBrowser.iss
+
+# Build Zero-Prerequisite Standalone Installer (bundles .NET 10 + Windows App Runtime)
+dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o artifacts\publish\standalone-win-x64
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\MewBrowser-Standalone.iss
 
 # Build MSIX package (artifacts\installer\MewBrowser-win-x64.msix)
 .\installer\Build-Msix.ps1
