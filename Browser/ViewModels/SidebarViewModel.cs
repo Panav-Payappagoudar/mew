@@ -200,10 +200,29 @@ public sealed partial class SidebarViewModel : ObservableObject
     public void AssignTabToGroup(Guid tabId, Guid? groupId)
         => _tabManager.AssignTabToGroup(tabId, groupId);
 
-    public void CommitDragReorder(Guid movedTabId, int newRegularIndex)
+    public void CommitDragReorder(Guid movedTabId, Guid? nextVisibleTabId)
     {
-        var pinnedCount = PinnedTabs.Count;
-        _tabManager.MoveTab(movedTabId, pinnedCount + newRegularIndex);
+        var spaceTabs = _tabManager.GetTabsForSpace(_tabManager.ActiveSpaceId).ToList();
+        int oldIdx = spaceTabs.FindIndex(t => t.Id == movedTabId);
+        if (oldIdx < 0)
+        {
+            return;
+        }
+
+        int targetIdx;
+        if (nextVisibleTabId is { } nextId)
+        {
+            int nextIdx = spaceTabs.FindIndex(t => t.Id == nextId);
+            targetIdx = nextIdx >= 0
+                ? (oldIdx < nextIdx ? Math.Max(0, nextIdx - 1) : nextIdx)
+                : spaceTabs.Count - 1;
+        }
+        else
+        {
+            targetIdx = spaceTabs.Count - 1;
+        }
+
+        _tabManager.MoveTab(movedTabId, targetIdx);
     }
 
     public void UpdateTabFavicon(Guid tabId, ImageSource? image)
@@ -389,6 +408,10 @@ public sealed partial class SidebarViewModel : ObservableObject
                 {
                     curTab.SetFavicon(img);
                 }
+            }
+            else if (RegularRows[i] is SidebarGroupHeaderViewModel curGrp && desired[i] is SidebarGroupHeaderViewModel newGrp)
+            {
+                curGrp.Sync(newGrp.Model, newGrp.TabCount, IsExpanded);
             }
         }
     }

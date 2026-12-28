@@ -693,7 +693,8 @@
                         x:Name="CommandPaletteOverlay"
                         Background="#66000000"
                         Visibility="{x:Bind ViewModel.IsCommandPaletteOpen, Mode=OneWay}"
-                        PointerPressed="CommandPaletteBackdrop_PointerPressed">
+                        PointerPressed="CommandPaletteBackdrop_PointerPressed"
+                        PreviewKeyDown="CommandPaletteOverlay_PreviewKeyDown">
                         <Border
                             HorizontalAlignment="Center"
                             VerticalAlignment="Top"

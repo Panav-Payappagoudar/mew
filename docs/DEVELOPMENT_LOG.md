@@ -28,3 +28,14 @@
 9. **$domain= Filtering, Cosmetic CSS Hiding & Site Shield Flyout**: Extended `EasyListParser`/`FilterEngine` with `$domain=` include/exclude scopes and safe cosmetic CSS selector injection (`__mew_cosmetic`), plus an inline address-bar Site Shield `Flyout`.
 10. **Default Browser Registration & CLI URL Launch**: Registered `HKCU` `StartMenuInternet`, `RegisteredApplications`, `http`/`https`, and `.html`/`.htm` associations in Inno Setup installers and `Package.appxmanifest`, and handled URL/file launch arguments in `App.xaml.cs`.
 11. **GitHub Releases Update Checker**: Added `AppUpdateChecker` (`Core` unit-tested version comparison) and integrated update checking into `SettingsDialog`.
+
+---
+
+## 2026-12-28 — v1.1.1 Hotfix Release: Installer Payload Hygiene, Verification Profile Isolation & UI Polish
+
+### Fixed Bugs
+- **Mixed Lightweight/Standalone `.NET` Failure**: Added `DeleteAppPayload` pre-install cleanup in `CurStepChanged(ssInstall)` + `CloseApplications=yes` across both `MewBrowser.iss` and `MewBrowser-Standalone.iss` so switching or upgrading between Standalone and Lightweight installers never leaves orphaned `hostfxr.dll` / runtime binaries that trigger false `"You must install or update .NET"` errors. Also added explicit `.NET 10` prerequisite detection in `MewBrowser.iss`.
+- **Verification Profile Pollution**: Isolated `--verify-suite` runs in `App.xaml.cs` into `%TEMP%\MewBrowserVerify_<pid>` and cleaned up on exit so automated tests never populate the user's `%LOCALAPPDATA%\MewBrowser\mew.db` with verification tabs (`Gmail`, `Wikipedia`, etc.).
+- **Single-Instance Activation & URL Handoff**: Added named OS `Mutex` + `NamedPipeServerStream`/`NamedPipeClientStream` in `App.xaml.cs` so opening Mew again (or opening an external link as default browser) activates the existing window and opens the URL without spawning competing SQLite writers or false `"Session recovered"` crash banners.
+- **Sidebar & UI Fixes**: Fixed in-place `SidebarGroupHeaderViewModel.Sync()` updates when renaming groups or collapsing sidebar, mapped collapsed-group tab drag reordering cleanly via next visible neighbor in `SidebarViewModel.CommitDragReorder`, added Performance button to the expanded sidebar utility bar, cleared disk favicons inside `PrivacyService.ClearBrowsingDataAsync()`, added `CommandPaletteOverlay` `Escape` `PreviewKeyDown`, auto-focused Address Bar when toggling Split View onto a blank tab, and synced `WebView2.DefaultBackgroundColor` with Light/Dark theme.
+

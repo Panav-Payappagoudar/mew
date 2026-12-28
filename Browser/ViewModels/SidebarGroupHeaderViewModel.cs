@@ -13,12 +13,15 @@ public sealed partial class SidebarGroupHeaderViewModel : ObservableObject
     public Guid Id => Model.Id;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HeaderLabel))]
     public partial string Title { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HeaderLabel))]
     public partial int TabCount { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ChevronGlyph))]
     public partial bool IsCollapsed { get; set; }
 
     [ObservableProperty]
@@ -33,6 +36,17 @@ public sealed partial class SidebarGroupHeaderViewModel : ObservableObject
     public SidebarGroupHeaderViewModel(TabGroupModel model, int tabCount, bool sidebarExpanded)
     {
         Model = model;
+        Title = model.Title;
+        TabCount = tabCount;
+        IsCollapsed = model.IsCollapsed;
+        IsExpanded = sidebarExpanded;
+        AccentBrush = HexToBrushConverter.TryParseHexColor(model.ColorHex, out var color)
+            ? new SolidColorBrush(color)
+            : new SolidColorBrush(Colors.CornflowerBlue);
+    }
+
+    public void Sync(TabGroupModel model, int tabCount, bool sidebarExpanded)
+    {
         Title = model.Title;
         TabCount = tabCount;
         IsCollapsed = model.IsCollapsed;

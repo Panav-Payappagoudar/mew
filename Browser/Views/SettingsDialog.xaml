@@ -64,7 +64,7 @@
                         <Button x:Name="CheckUpdatesBtn" Content="Check for Updates" Click="CheckUpdatesBtn_Click" />
                         <Button x:Name="OpenReleasePageBtn" Content="Open Download Page" Visibility="Collapsed" Click="OpenReleasePageBtn_Click" />
                     </StackPanel>
-                    <TextBlock x:Name="UpdateResultText" Text="Version 1.1.0" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="UpdateResultText" Text="Version 1.1.1" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>
         </StackPanel>

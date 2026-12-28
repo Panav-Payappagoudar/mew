@@ -232,6 +232,7 @@ public sealed partial class MainWindow : Window
 
         foreach (var host in _tabHosts.Values)
         {
+            host.SetThemeBackground(effectiveLight);
             if (host.Core is { } core)
             {
                 _privacyService.ApplyProfileAndSecuritySettings(core, _sessionContext.IsPrivateWindow);
@@ -394,6 +395,11 @@ public sealed partial class MainWindow : Window
 
     private void HandleShellShortcut(VirtualKey key, VirtualKeyModifiers modifiers)
     {
+        if (ViewModel.IsCommandPaletteOpen && !(modifiers == VirtualKeyModifiers.Control && key == VirtualKey.K))
+        {
+            ViewModel.CloseCommandPaletteCommand.Execute(null);
+        }
+
         if (modifiers == VirtualKeyModifiers.Control)
         {
             switch (key)
@@ -634,6 +640,9 @@ public sealed partial class MainWindow : Window
         });
 
         var control = host.EnsureControlCreated();
+        bool effectiveLight = RootGrid.RequestedTheme == ElementTheme.Light ||
+                              (RootGrid.RequestedTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
+        host.SetThemeBackground(effectiveLight);
         control.Visibility = Visibility.Collapsed;
         WebViewContainer.Children.Add(control);
         _tabHosts[tab.Id] = host;
@@ -1048,6 +1057,7 @@ public sealed partial class MainWindow : Window
         };
         await dialog.ShowAsync();
         ViewModel.RefreshSiteShieldState(tab, host);
+        ViewModel.RefreshQuickPins();
     }
 
     private async Task ShowSettingsDialogAsync()
@@ -1275,6 +1285,15 @@ public sealed partial class MainWindow : Window
     {
         if (Equals(e.OriginalSource, CommandPaletteOverlay))
         {
+            ViewModel.CloseCommandPaletteCommand.Execute(null);
+        }
+    }
+
+    private void CommandPaletteOverlay_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape)
+        {
+            e.Handled = true;
             ViewModel.CloseCommandPaletteCommand.Execute(null);
         }
     }

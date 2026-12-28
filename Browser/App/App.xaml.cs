@@ -2,7 +2,12 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using Browser.AdBlocking;
 using Browser.BrowserEngine;
 using Browser.Core.AdBlocking;
@@ -17,6 +22,7 @@ using Browser.ViewModels;
 using Browser.Views;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 
 namespace Browser.App;
@@ -28,6 +34,8 @@ public partial class App : Application
     private ServiceProvider? _serviceProvider;
     private MainWindow? _mainWindow;
     private bool _wasCrashRecovered;
+    private Mutex? _instanceMutex;
+    private CancellationTokenSource? _pipeCts;
 
     public App()
     {
@@ -37,12 +45,39 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
+        var cmdArgs = Environment.GetCommandLineArgs();
+        var verifyArg = cmdArgs.FirstOrDefault(a => a.StartsWith("--verify-suite=", StringComparison.OrdinalIgnoreCase));
+        bool isVerifyMode = verifyArg is not null;
+        string? launchTarget = ExtractLaunchTargetUri(cmdArgs);
+
+        string? verifyDataDir = isVerifyMode
+            ? Path.Combine(Path.GetTempPath(), $"MewBrowserVerify_{Environment.ProcessId}")
+            : null;
+        var paths = new AppPaths(verifyDataDir);
+        paths.EnsureDirectoriesExist();
+
+        string profileHash = ComputeShortHash(paths.BaseDataDirectory);
+        string mutexName = $@"Local\MewBrowserInstance_{profileHash}";
+        string pipeName = $"MewBrowserPipe_{profileHash}";
+
+        if (!isVerifyMode)
+        {
+            _instanceMutex = new Mutex(initiallyOwned: true, mutexName, out bool isPrimaryInstance);
+            if (!isPrimaryInstance)
+            {
+                await ForwardActivationToExistingInstanceAsync(pipeName, launchTarget);
+                _instanceMutex.Dispose();
+                _instanceMutex = null;
+                Environment.Exit(0);
+                return;
+            }
+        }
+
         var services = new ServiceCollection();
-        ConfigureServices(services);
+        ConfigureServices(services, paths);
         _serviceProvider = services.BuildServiceProvider();
 
-        var paths = _serviceProvider.GetRequiredService<AppPaths>();
-        _wasCrashRecovered = File.Exists(paths.CrashLockFilePath);
+        _wasCrashRecovered = !isVerifyMode && File.Exists(paths.CrashLockFilePath);
         File.WriteAllText(paths.CrashLockFilePath, DateTimeOffset.UtcNow.ToString("O"));
 
         _serviceProvider.GetRequiredService<FilterListUpdater>().InitializeFromCacheOrBuiltIn();
@@ -54,6 +89,27 @@ public partial class App : Application
         {
             try
             {
+                _pipeCts?.Cancel();
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                if (_instanceMutex is not null)
+                {
+                    _instanceMutex.ReleaseMutex();
+                    _instanceMutex.Dispose();
+                    _instanceMutex = null;
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
                 if (File.Exists(paths.CrashLockFilePath))
                 {
                     File.Delete(paths.CrashLockFilePath);
@@ -62,18 +118,37 @@ public partial class App : Application
             catch
             {
             }
+
+            if (isVerifyMode && verifyDataDir is not null)
+            {
+                try
+                {
+                    if (Directory.Exists(verifyDataDir))
+                    {
+                        Directory.Delete(verifyDataDir, recursive: true);
+                    }
+                }
+                catch
+                {
+                }
+            }
         };
+
         _mainWindow.Activate();
         _ = _mainWindow.ViewModel.Sidebar.PreloadDiskFaviconsAsync();
         _mainWindow.ViewModel.RefreshQuickPins();
+
+        if (!isVerifyMode)
+        {
+            _pipeCts = new CancellationTokenSource();
+            _ = Task.Run(() => RunSingleInstancePipeLoopAsync(pipeName, _pipeCts.Token));
+        }
 
         var activationMs = _startupStopwatch.ElapsedMilliseconds;
         var logger = _serviceProvider.GetRequiredService<ILogger<App>>();
         logger.LogInformation("MainWindow activated in {ElapsedMs} ms (CrashRecovered={Recovered})",
             activationMs, _wasCrashRecovered);
 
-        var cmdArgs = Environment.GetCommandLineArgs();
-        var verifyArg = cmdArgs.FirstOrDefault(a => a.StartsWith("--verify-suite=", StringComparison.OrdinalIgnoreCase));
         if (verifyArg is not null)
         {
             var outPath = verifyArg["--verify-suite=".Length..].Trim('"');
@@ -81,27 +156,106 @@ public partial class App : Application
                 _mainWindow,
                 () => CreateBrowserWindow(isPrivateWindow: true),
                 _serviceProvider.GetRequiredService<HistoryStore>(),
+                paths,
                 activationMs,
                 outPath);
         }
-        else
+        else if (!string.IsNullOrWhiteSpace(launchTarget))
         {
-            var launchTarget = cmdArgs.Skip(1).FirstOrDefault(a =>
-                !a.StartsWith("--", StringComparison.Ordinal) &&
-                (Uri.TryCreate(a, UriKind.Absolute, out _) || File.Exists(a)));
+            await OpenTargetInWindowAsync(_mainWindow, launchTarget, reuseBlankActiveTab: true);
+        }
+    }
 
-            if (!string.IsNullOrWhiteSpace(launchTarget))
+    private static string? ExtractLaunchTargetUri(string[] cmdArgs)
+    {
+        var candidate = cmdArgs.Skip(1).FirstOrDefault(a =>
+            !a.StartsWith("--", StringComparison.Ordinal) &&
+            (Uri.TryCreate(a, UriKind.Absolute, out _) || File.Exists(a)));
+
+        if (string.IsNullOrWhiteSpace(candidate))
+        {
+            return null;
+        }
+
+        return File.Exists(candidate)
+            ? new Uri(Path.GetFullPath(candidate)).AbsoluteUri
+            : candidate;
+    }
+
+    private static async Task OpenTargetInWindowAsync(MainWindow window, string targetUri, bool reuseBlankActiveTab)
+    {
+        if (!reuseBlankActiveTab || window.ViewModel.TabManager.ActiveTab is { IsBlankStartPage: false })
+        {
+            window.ViewModel.TabManager.CreateTab(url: targetUri, title: targetUri, activate: true);
+        }
+        await window.ViewModel.SubmitAddressAsync(targetUri);
+    }
+
+    private static async Task ForwardActivationToExistingInstanceAsync(string pipeName, string? targetUri)
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out);
+            await client.ConnectAsync(1500);
+            using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true);
+            await writer.WriteLineAsync(string.IsNullOrWhiteSpace(targetUri) ? "__ACTIVATE__" : targetUri);
+            await writer.FlushAsync();
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task RunSingleInstancePipeLoopAsync(string pipeName, CancellationToken ct)
+    {
+        while (!ct.IsCancellationRequested)
+        {
+            try
             {
-                var uriTarget = File.Exists(launchTarget)
-                    ? new Uri(Path.GetFullPath(launchTarget)).AbsoluteUri
-                    : launchTarget;
-                if (_mainWindow.ViewModel.TabManager.ActiveTab is { IsBlankStartPage: false })
+                using var server = new NamedPipeServerStream(
+                    pipeName,
+                    PipeDirection.In,
+                    1,
+                    PipeTransmissionMode.Byte,
+                    PipeOptions.Asynchronous);
+
+                await server.WaitForConnectionAsync(ct);
+                using var reader = new StreamReader(server, Encoding.UTF8);
+                var message = (await reader.ReadLineAsync(ct))?.Trim();
+
+                if (_mainWindow is { } win && !string.IsNullOrWhiteSpace(message))
                 {
-                    _mainWindow.ViewModel.TabManager.CreateTab(url: uriTarget, title: uriTarget, activate: true);
+                    win.DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        if (win.AppWindow?.Presenter is OverlappedPresenter presenter &&
+                            presenter.State == OverlappedPresenterState.Minimized)
+                        {
+                            presenter.Restore();
+                        }
+
+                        win.Activate();
+                        if (!string.Equals(message, "__ACTIVATE__", StringComparison.Ordinal))
+                        {
+                            await OpenTargetInWindowAsync(win, message, reuseBlankActiveTab: false);
+                        }
+                    });
                 }
-                await _mainWindow.ViewModel.SubmitAddressAsync(uriTarget);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch
+            {
+                await Task.Delay(100, ct).ConfigureAwait(false);
             }
         }
+    }
+
+    private static string ComputeShortHash(string input)
+    {
+        var bytes = SHA256.HashData(Encoding.UTF8.GetBytes(input.ToLowerInvariant()));
+        return Convert.ToHexString(bytes.AsSpan(0, 8));
     }
 
     public MainWindow CreateBrowserWindow(bool isPrivateWindow, bool wasCrashRecovered = false)
@@ -179,10 +333,8 @@ public partial class App : Application
         w.Activate();
     }
 
-    private static void ConfigureServices(IServiceCollection services)
+    private static void ConfigureServices(IServiceCollection services, AppPaths paths)
     {
-        var paths = new AppPaths();
-        paths.EnsureDirectoriesExist();
         services.AddSingleton(paths);
 
         var db = new SqliteDatabase(paths.DatabasePath);

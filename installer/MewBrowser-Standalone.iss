@@ -1,5 +1,5 @@
 #define MyAppName "Mew Browser"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppPublisher "Mew Project"
 #define MyAppExeName "MewBrowser.exe"
 #define PublishDir "..\artifacts\publish\standalone-win-x64"
@@ -25,6 +25,8 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
+CloseApplications=yes
+CloseApplicationsFilter=MewBrowser.exe
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -65,6 +67,48 @@ begin
     RegQueryStringValue(HKLM, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Ver) or
     RegQueryStringValue(HKLM, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Ver) or
     RegQueryStringValue(HKCU, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'pv', Ver);
+end;
+
+procedure DeleteAppPayload(const Dir: String);
+var
+  FindRec: TFindRec;
+  FullPath: String;
+begin
+  if not DirExists(Dir) then Exit;
+  if FindFirst(Dir + '\*', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Name = '.') or (FindRec.Name = '..') then Continue;
+        FullPath := Dir + '\' + FindRec.Name;
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        begin
+          DeleteAppPayload(FullPath);
+          RemoveDir(FullPath);
+        end
+        else
+        begin
+          if (CompareText(FindRec.Name, 'unins000.exe') <> 0) and
+             (CompareText(FindRec.Name, 'unins000.dat') <> 0) and
+             (CompareText(FindRec.Name, 'unins000.msg') <> 0) then
+          begin
+            DeleteFile(FullPath);
+          end;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssInstall then
+  begin
+    // Purge stale files from any earlier Lightweight/versioned install before extracting
+    DeleteAppPayload(ExpandConstant('{app}'));
+  end;
 end;
 
 function InitializeSetup: Boolean;

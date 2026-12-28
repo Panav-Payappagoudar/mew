@@ -651,6 +651,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             ?? TabManager.CreateTab(activate: false);
 
         SplitView.Enable(primary.Id, other.Id);
+        if (other.IsBlankStartPage)
+        {
+            FocusAddressBarRequested?.Invoke();
+        }
     }
 
     [RelayCommand]

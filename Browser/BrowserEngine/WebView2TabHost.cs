@@ -111,6 +111,16 @@ public sealed class WebView2TabHost : IDisposable
         return _webView;
     }
 
+    public void SetThemeBackground(bool isLight)
+    {
+        if (_webView is not null)
+        {
+            _webView.DefaultBackgroundColor = isLight
+                ? ColorHelper.FromArgb(255, 246, 247, 249)
+                : ColorHelper.FromArgb(255, 17, 19, 22);
+        }
+    }
+
     private void OnWebViewPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
         var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)

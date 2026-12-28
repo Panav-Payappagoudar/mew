@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
+using Browser.Core.Core;
 using Browser.Core.Performance;
 using Browser.Core.ReaderMode;
 using Browser.Core.Storage;
@@ -51,12 +52,13 @@ public sealed class LiveVerificationRunner
         MainWindow window,
         Func<MainWindow> createPrivateWindow,
         HistoryStore historyStore,
+        AppPaths paths,
         long startupMs,
         string outputJsonPath)
     {
         try
         {
-            return await RunCoreAsync(window, createPrivateWindow, historyStore, startupMs, outputJsonPath);
+            return await RunCoreAsync(window, createPrivateWindow, historyStore, paths, startupMs, outputJsonPath);
         }
         catch (Exception ex)
         {
@@ -77,6 +79,7 @@ public sealed class LiveVerificationRunner
         MainWindow window,
         Func<MainWindow> createPrivateWindow,
         HistoryStore historyStore,
+        AppPaths paths,
         long startupMs,
         string outputJsonPath)
     {
@@ -254,7 +257,7 @@ public sealed class LiveVerificationRunner
         await Task.Delay(800);
         var afterLeakSnap = window.MemoryProfiler.CaptureSnapshot(window.LiveWebViewCount);
 
-        var favDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "MewBrowser", "Favicons");
+        var favDir = paths.FaviconsDirectory;
         int cachedFavs = Directory.Exists(favDir) ? Directory.GetFiles(favDir, "*.png").Length : 0;
 
         var report = new VerificationReport(

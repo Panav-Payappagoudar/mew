@@ -15,7 +15,7 @@ public sealed record UpdateCheckResult(
 
 public static class AppUpdateChecker
 {
-    public const string CurrentAppVersion = "1.1.0";
+    public const string CurrentAppVersion = "1.1.1";
     public const string LatestReleaseApiUrl = "https://api.github.com/repos/Panav-Payappagoudar/mew/releases/latest";
 
     private static readonly HttpClient Client = new()
@@ -25,7 +25,7 @@ public static class AppUpdateChecker
 
     static AppUpdateChecker()
     {
-        Client.DefaultRequestHeaders.UserAgent.ParseAdd("MewBrowser/1.1.0");
+        Client.DefaultRequestHeaders.UserAgent.ParseAdd("MewBrowser/1.1.1");
     }
 
     public static async Task<UpdateCheckResult> CheckForUpdatesAsync(CancellationToken cancellationToken = default)

@@ -362,7 +362,8 @@ public sealed partial class VerticalSidebarView : UserControl
             {
                 if (tabsOnly[i].Id == movedId)
                 {
-                    ViewModel.CommitDragReorder(movedId, i);
+                    Guid? nextVisibleId = i + 1 < tabsOnly.Count ? tabsOnly[i + 1].Id : null;
+                    ViewModel.CommitDragReorder(movedId, nextVisibleId);
                     break;
                 }
             }

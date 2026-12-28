@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Browser.Core.Core;
 using Browser.Core.Storage;
+using Browser.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -25,6 +26,7 @@ public sealed class PrivacyService
     private readonly DownloadStore _downloadStore;
     private readonly ClosedTabStore _closedTabStore;
     private readonly SitePermissionStore _permissionStore;
+    private readonly FaviconCacheService _faviconCache;
     private readonly ILogger<PrivacyService> _logger;
 
     public PrivacyService(
@@ -33,6 +35,7 @@ public sealed class PrivacyService
         DownloadStore downloadStore,
         ClosedTabStore closedTabStore,
         SitePermissionStore permissionStore,
+        FaviconCacheService faviconCache,
         ILogger<PrivacyService> logger)
     {
         _settings = settings;
@@ -40,6 +43,7 @@ public sealed class PrivacyService
         _downloadStore = downloadStore;
         _closedTabStore = closedTabStore;
         _permissionStore = permissionStore;
+        _faviconCache = faviconCache;
         _logger = logger;
     }
 
@@ -185,6 +189,10 @@ public sealed class PrivacyService
         {
             _historyStore.ClearAll();
             _closedTabStore.ClearAll();
+        }
+        if (options.ClearHistory || options.ClearCache)
+        {
+            _faviconCache.Clear();
         }
         if (options.ClearDownloads)
         {

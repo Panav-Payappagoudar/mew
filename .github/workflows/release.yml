@@ -80,5 +80,5 @@ jobs:
           } else {
             gh release create $tag @files `
               --title "Mew Browser $tag" `
-              --notes "Native Windows browser built with C#, .NET 10, WinUI 3, WebView2, and SQLite.`n`n- **MewBrowserSetup-win-x64.exe** (~8.55 MB): Lightweight installer (requires .NET 10 Desktop Runtime, Windows App Runtime 2.7.2, and WebView2 Runtime).`n- **MewBrowserSetup-Standalone-win-x64.exe** (~44.55 MB): Zero-prerequisite standalone installer (bundles .NET 10 and Windows App Runtime; requires only WebView2 Runtime).`n- **MewBrowser-win-x64.msix** (~11.21 MB): Unsigned MSIX package."
+              --notes "Native Windows browser built with C#, .NET 10, WinUI 3, WebView2, and SQLite.`n`n- **MewBrowserSetup-Standalone-win-x64.exe** (~44.5 MB) — **Recommended for most Windows PCs**: Zero prerequisites (bundles .NET 10 and Windows App Runtime; requires only WebView2 Runtime).`n- **MewBrowserSetup-win-x64.exe** (~8.6 MB): Lightweight installer (requires .NET 10 Desktop Runtime, Windows App Runtime 2.7.2, and WebView2 Runtime pre-installed).`n- **MewBrowser-win-x64.msix** (~11.3 MB): Unsigned MSIX package."
           }
