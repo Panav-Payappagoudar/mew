@@ -1,0 +1,84 @@
+name: Release Mew Browser
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore & Build Solution (Release x64)
+        shell: pwsh
+        run: |
+          dotnet build Browser.sln -c Release -p:Platform=x64
+
+      - name: Run Automated Unit Tests
+        shell: pwsh
+        run: |
+          dotnet test Tests\Browser.Tests\Browser.Tests.csproj -c Release -p:Platform=x64 --no-build
+
+      - name: Publish Lightweight & Standalone Binaries
+        shell: pwsh
+        run: |
+          dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained false -p:Platform=x64 -p:WindowsAppSDKSelfContained=false -o artifacts\publish\win-x64
+          dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o artifacts\publish\standalone-win-x64
+
+      - name: Ensure Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "${env:LOCALAPPDATA}\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "${env:LOCALAPPDATA}\Programs\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "ISCC.exe not found after install" }
+          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Build Windows Installers & MSIX
+        shell: pwsh
+        run: |
+          & "$env:ISCC_PATH" installer\MewBrowser.iss
+          if ($LASTEXITCODE -ne 0) { throw "Lightweight installer build failed" }
+          & "$env:ISCC_PATH" installer\MewBrowser-Standalone.iss
+          if ($LASTEXITCODE -ne 0) { throw "Standalone installer build failed" }
+          .\installer\Build-Msix.ps1
+
+      - name: Publish GitHub Release Assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $files = @(
+            "artifacts\installer\MewBrowserSetup-win-x64.exe",
+            "artifacts\installer\MewBrowserSetup-Standalone-win-x64.exe",
+            "artifacts\installer\MewBrowser-win-x64.msix"
+          )
+          $exists = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files `
+              --title "Mew Browser $tag" `
+              --notes "Native Windows browser built with C#, .NET 10, WinUI 3, WebView2, and SQLite.`n`n- **MewBrowserSetup-win-x64.exe** (~8.5 MB): Lightweight installer (requires .NET 10 Desktop Runtime, Windows App Runtime 2.7.2, and WebView2 Runtime).`n- **MewBrowserSetup-Standalone-win-x64.exe** (~44.5 MB): Zero-prerequisite standalone installer (bundles .NET 10 and Windows App Runtime; requires only WebView2 Runtime).`n- **MewBrowser-win-x64.msix**: Unsigned MSIX package."
+          }

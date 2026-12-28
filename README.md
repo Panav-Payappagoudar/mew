@@ -56,6 +56,10 @@ dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained tru
 .\installer\Build-Msix.ps1
 ```
 
+## GitHub Releases
+
+Pushing a version tag (e.g., `git tag v1.0.0 && git push origin v1.0.0`) or triggering the `Release Mew Browser` GitHub Actions workflow builds and attaches `MewBrowserSetup-win-x64.exe`, `MewBrowserSetup-Standalone-win-x64.exe`, and `MewBrowser-win-x64.msix` directly to GitHub Releases.
+
 ## Keyboard Shortcuts
 
 | Shortcut | Action |

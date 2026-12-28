@@ -4,11 +4,14 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$winSdkBin = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.19041.0\x64"
-$makeappx = Join-Path $winSdkBin "makeappx.exe"
+$kitsRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+$makeappx = Get-ChildItem -Path $kitsRoot -Filter "makeappx.exe" -Recurse -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -match '\\x64\\makeappx\.exe$' } |
+    Sort-Object FullName -Descending |
+    Select-Object -First 1 -ExpandProperty FullName
 
-if (-not (Test-Path $makeappx)) {
-    throw "makeappx.exe not found at $makeappx"
+if (-not $makeappx -or -not (Test-Path $makeappx)) {
+    throw "makeappx.exe not found under $kitsRoot"
 }
 
 $staging = Join-Path $PSScriptRoot "..\artifacts\msix-staging"
