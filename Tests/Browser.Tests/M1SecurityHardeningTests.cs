@@ -68,14 +68,29 @@ public class M1SecurityHardeningTests : IDisposable
             "[no-ext]",
             LogSanitizer.SanitizeFileExtensionForLog("README", isPrivate: false));
 
-        // Exception message scrubbing strips embedded URL queries and Windows user profile paths
+        // Exception message scrubbing strips embedded URL queries, Windows user/arbitrary drive paths (including spaces), UNC shares (including spaces), and ws/wss/ftp URLs
         var scrubbed = LogSanitizer.SanitizeTextForLog(
-            @"Error fetching https://api.example.com/v1?token=ABC_SECRET while writing C:\Users\alice\AppData\Local\Temp\secret.txt");
+            @"Error fetching https://api.example.com/v1?token=ABC_SECRET, ws://u:pw@sock.example.com:8080/live?auth=WS_TOK#h, wss://stream.example.org/feed?k=9, ftp://bob:secret@files.example.net/dump.zip while accessing C:\Users\Alice Smith\Downloads\tax-2026.pdf, D:\Projects\Keys\prod.pfx, or \\server\Finance Department\Confidential Documents\report.pdf (ExitCode=42)");
         Assert.DoesNotContain("ABC_SECRET", scrubbed, StringComparison.Ordinal);
-        Assert.DoesNotContain("alice", scrubbed, StringComparison.OrdinalIgnoreCase);
-        Assert.DoesNotContain("secret.txt", scrubbed, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("WS_TOK", scrubbed, StringComparison.Ordinal);
+        Assert.DoesNotContain("bob:secret", scrubbed, StringComparison.Ordinal);
+        Assert.DoesNotContain("Alice Smith", scrubbed, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("tax-2026.pdf", scrubbed, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("prod.pfx", scrubbed, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Finance Department", scrubbed, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Confidential Documents", scrubbed, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("report.pdf", scrubbed, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("https://api.example.com", scrubbed, StringComparison.Ordinal);
+        Assert.Contains("ws://sock.example.com:8080", scrubbed, StringComparison.Ordinal);
+        Assert.Contains("wss://stream.example.org", scrubbed, StringComparison.Ordinal);
+        Assert.Contains("ftp://files.example.net", scrubbed, StringComparison.Ordinal);
         Assert.Contains("[redacted-local-path]", scrubbed, StringComparison.Ordinal);
+        Assert.Contains("[redacted-unc-path]", scrubbed, StringComparison.Ordinal);
+        Assert.Contains("ExitCode=42", scrubbed, StringComparison.Ordinal);
+
+        // Ordinary non-sensitive diagnostic text remains intact
+        const string diag = "SqliteException (code 5): database table is locked while retrying transaction";
+        Assert.Equal(diag, LogSanitizer.SanitizeTextForLog(diag));
     }
 
     [Fact]

@@ -60,6 +60,61 @@ public sealed class SiteZoomStore
         cmd.ExecuteNonQuery();
     }
 
+    public static double ResolveDesiredZoomForTab(
+        string? url,
+        bool isPrivate,
+        SiteZoomStore? store,
+        double defaultZoomFactor)
+    {
+        if (!isPrivate && store?.GetZoom(url) is { } storedZoom)
+        {
+            return storedZoom;
+        }
+        return defaultZoomFactor;
+    }
+
+    public static void PropagateDefaultZoomToTabs(
+        IReadOnlyList<Browser.Core.Tabs.BrowserTabModel> tabs,
+        bool windowIsPrivate,
+        SiteZoomStore? store,
+        double defaultZoomFactor,
+        Func<Guid, bool> isLiveHostFunc,
+        Action<Browser.Core.Tabs.BrowserTabModel, double> applyLiveHostFunc)
+    {
+        foreach (var tab in tabs)
+        {
+            bool isPriv = tab.IsPrivate || windowIsPrivate;
+            double? perSite = !isPriv ? store?.GetZoom(tab.Url) : null;
+            if (perSite is { } siteZoom)
+            {
+                if (isLiveHostFunc(tab.Id))
+                {
+                    applyLiveHostFunc(tab, siteZoom);
+                }
+                else
+                {
+                    tab.ZoomFactor = siteZoom;
+                }
+                continue;
+            }
+
+            // Preserve explicit manual zoom on private tabs unless reset; otherwise follow the updated default zoom
+            if (isPriv && tab.HasCustomZoom)
+            {
+                continue;
+            }
+
+            if (isLiveHostFunc(tab.Id))
+            {
+                applyLiveHostFunc(tab, defaultZoomFactor);
+            }
+            else if (!tab.HasCustomZoom)
+            {
+                tab.ZoomFactor = defaultZoomFactor;
+            }
+        }
+    }
+
     public IReadOnlyList<SiteZoomEntry> GetAll()
     {
         using var conn = _db.CreateConnection();

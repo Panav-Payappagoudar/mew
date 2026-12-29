@@ -5,6 +5,19 @@ using Microsoft.Data.Sqlite;
 
 namespace Browser.Core.Storage;
 
+public sealed class DatabaseMigrationException : Exception
+{
+    public int TargetVersion { get; }
+    public string? BackupPath { get; }
+
+    public DatabaseMigrationException(int targetVersion, string? backupPath, string message, Exception? innerException = null)
+        : base(message, innerException)
+    {
+        TargetVersion = targetVersion;
+        BackupPath = backupPath;
+    }
+}
+
 public sealed record DatabaseMigration(
     int TargetVersion,
     string Description,
@@ -65,7 +78,12 @@ public sealed class SqliteDatabase
             {
                 InitializeAndVerifySchema();
             }
-            catch (SqliteException)
+            catch (DatabaseMigrationException)
+            {
+                // Preserve intact pre-migration database and .bak snapshot; never silently wipe user data
+                throw;
+            }
+            catch (SqliteException ex) when (IsCorruptionOrUnreadableDatabase(ex))
             {
                 QuarantineCorruptedDatabase();
                 InitializeAndVerifySchema();
@@ -220,14 +238,32 @@ public sealed class SqliteDatabase
 
         if (pending.Count > 0)
         {
-            TryCreateMigrationBackup(conn, version);
+            if (!TryCreateMigrationBackup(conn, version, out var backupPath))
+            {
+                throw new DatabaseMigrationException(
+                    pending[0].TargetVersion,
+                    null,
+                    $"Aborted migration to schema v{pending[0].TargetVersion} because a verified pre-migration backup could not be created.");
+            }
+
             foreach (var migration in pending)
             {
-                using var tx = conn.BeginTransaction();
-                migration.Apply(conn, tx);
-                SetUserVersion(conn, tx, migration.TargetVersion);
-                tx.Commit();
-                version = migration.TargetVersion;
+                try
+                {
+                    using var tx = conn.BeginTransaction();
+                    migration.Apply(conn, tx);
+                    SetUserVersion(conn, tx, migration.TargetVersion);
+                    tx.Commit();
+                    version = migration.TargetVersion;
+                }
+                catch (Exception ex) when (ex is not DatabaseMigrationException)
+                {
+                    throw new DatabaseMigrationException(
+                        migration.TargetVersion,
+                        backupPath,
+                        $"Migration to schema v{migration.TargetVersion} failed safely and was rolled back.",
+                        ex);
+                }
             }
         }
 
@@ -251,10 +287,11 @@ public sealed class SqliteDatabase
             }
 
             using var source = CreateConnection();
-            using var dest = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = destinationPath }.ToString());
+            using var dest = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = destinationPath, Pooling = false }.ToString());
             dest.Open();
             source.BackupDatabase(dest);
-            return true;
+            dest.Close();
+            return VerifyDatabaseIntegrity(destinationPath);
         }
         catch
         {
@@ -262,19 +299,62 @@ public sealed class SqliteDatabase
         }
     }
 
-    private void TryCreateMigrationBackup(SqliteConnection openConn, int oldVersion)
+    public static bool VerifyDatabaseIntegrity(string databasePath)
     {
+        if (string.IsNullOrWhiteSpace(databasePath) || !File.Exists(databasePath)) return false;
         try
         {
-            var backupPath = $"{_databasePath}.bak.v{oldVersion}";
-            using var dest = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = backupPath }.ToString());
-            dest.Open();
-            openConn.BackupDatabase(dest);
+            var cs = new SqliteConnectionStringBuilder
+            {
+                DataSource = databasePath,
+                Mode = SqliteOpenMode.ReadOnly,
+                Pooling = false
+            }.ToString();
+            using var conn = new SqliteConnection(cs);
+            conn.Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA quick_check(1);";
+            var res = cmd.ExecuteScalar() as string;
+            return string.Equals(res, "ok", StringComparison.OrdinalIgnoreCase);
         }
         catch
         {
-            // Continue migration if backup directory cannot write duplicate snapshot
+            return false;
         }
+    }
+
+    private bool TryCreateMigrationBackup(SqliteConnection openConn, int oldVersion, out string? backupPath)
+    {
+        var destPath = $"{_databasePath}.bak.v{oldVersion}";
+        backupPath = destPath;
+        try
+        {
+            var cs = new SqliteConnectionStringBuilder { DataSource = destPath, Pooling = false }.ToString();
+            using (var dest = new SqliteConnection(cs))
+            {
+                dest.Open();
+                openConn.BackupDatabase(dest);
+            }
+            if (!VerifyDatabaseIntegrity(destPath))
+            {
+                TryMoveOrDelete(destPath, null);
+                backupPath = null;
+                return false;
+            }
+            return true;
+        }
+        catch
+        {
+            TryMoveOrDelete(destPath, null);
+            backupPath = null;
+            return false;
+        }
+    }
+
+    private static bool IsCorruptionOrUnreadableDatabase(SqliteException ex)
+    {
+        // 11 = SQLITE_CORRUPT, 24 = SQLITE_FORMAT, 26 = SQLITE_NOTADB
+        return ex.SqliteErrorCode is 11 or 24 or 26;
     }
 
     private static int ReadUserVersion(SqliteConnection conn)

@@ -10,13 +10,16 @@
 | `MewBrowserSetup-Standalone-win-x64.exe` | **Recommended default** for ordinary Windows users | Built-in WebView2 Runtime | Supported |
 | `MewBrowserSetup-win-x64.exe` | Power users with `.NET 10` + `Windows App Runtime 2.7.2` | `.NET 10` + `WindowsAppRuntime 2.7.2` + `WebView2` | Supported |
 | `MewBrowser-win-x64.msix` | Technical / enterprise / Store testing | Trusted publisher cert or Developer Mode (until signed) | Preview until signed |
-| `SHA256SUMS.txt` / `update-manifest.json` / `sbom-dotnet.json` | Integrity verification, automated updates, dependency inventory | — | Generated every release |
+| `SHA256SUMS.txt` / `update-manifest.json` (+ `.sig`) / `sbom-cyclonedx.json` | Integrity checks, signed update manifest, CycloneDX 1.5 dependency inventory | — | Generated every release |
+
+> **Provenance vs. Publisher Signing**: GitHub Artifact Attestations (`actions/attest-build-provenance`) prove that a file was built by this repository's GitHub Actions workflow, whereas Windows Authenticode code signing proves legal publisher identity to Windows SmartScreen and MSIX. They serve different roles and do not replace one another.
 
 ## 3. Code Signing Options & External Requirements
 `.github/workflows/release.yml` never stores certificates or private keys in git. Signing runs automatically if secrets are provisioned:
 
-1. **GitHub Secrets (`SIGNING_CERT_PFX_BASE64`, `SIGNING_CERT_PASSWORD`, optional `SIGNING_TIMESTAMP_URL`)**:
+1. **GitHub Secrets & Repository Variables (`SIGNING_CERT_PFX_BASE64`, `SIGNING_CERT_PASSWORD`, `MANIFEST_SIGNING_PRIVATE_KEY_PEM`, `PUBLISHER_SUBJECT`, `PUBLISHER_THUMBPRINT`, optional `SIGNING_TIMESTAMP_URL`)**:
    - Export a valid Authenticode OV/EV PFX certificate (or use a cloud-HSM / SignTool integration) as base64 into repository **Settings → Secrets and variables → Actions**.
+   - Provision an ECDSA P-256 PEM private key in `MANIFEST_SIGNING_PRIVATE_KEY_PEM` (plus `PUBLISHER_SUBJECT` / `PUBLISHER_THUMBPRINT` variables matching your signing cert) so CI signs `update-manifest.json.sig` and embeds the matching verification public key + publisher pin directly into compiled builds. Unsigned builds automatically keep in-app installer downloads disabled.
    - **Important for MSIX**: Update `Publisher="..."` inside `installer/Package.appxmanifest` to match the certificate Subject (`CN=...`) **exactly** before tagging, otherwise `makeappx`/`signtool` will reject mismatching publishers.
 2. **SignPath Foundation (Free OSS Alternative)**:
    - Open-source MIT projects with public CI provenance can apply to SignPath Foundation (`https://about.signpath.io/product/open-source`) so binaries built in GitHub Actions are signed cleanly via SignPath OIDC without handling raw PFX files.

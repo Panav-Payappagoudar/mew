@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -55,13 +56,60 @@ public sealed class UpdateManifestAsset
 
 public static class UpdateManifestParser
 {
+    private const int AppModelErrorNoPackage = 15700;
+
+    public static string? GetEmbeddedManifestPublicKeySpki()
+        => GetAssemblyMetadataValue("MewManifestPublicKeySpki");
+
+    public static string? GetEmbeddedPublisherSubject()
+        => GetAssemblyMetadataValue("MewPublisherSubject");
+
+    public static string? GetEmbeddedPublisherThumbprint()
+        => GetAssemblyMetadataValue("MewPublisherThumbprint");
+
+    private static string? GetAssemblyMetadataValue(string key)
+    {
+        var attrs = typeof(UpdateManifestParser).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>();
+        var match = attrs.FirstOrDefault(a => string.Equals(a.Key, key, StringComparison.Ordinal));
+        return string.IsNullOrWhiteSpace(match?.Value) ? null : match.Value.Trim();
+    }
+
+    public static bool VerifyDetachedManifestSignature(
+        byte[] manifestBytes,
+        string? signatureBase64,
+        string? publicKeySpkiBase64)
+    {
+        if (manifestBytes is not { Length: > 0 } ||
+            string.IsNullOrWhiteSpace(signatureBase64) ||
+            string.IsNullOrWhiteSpace(publicKeySpkiBase64))
+        {
+            return false;
+        }
+
+        try
+        {
+            var sigBytes = Convert.FromBase64String(signatureBase64.Trim());
+            var keyBytes = Convert.FromBase64String(publicKeySpkiBase64.Trim());
+            using var ecdsa = ECDsa.Create();
+            ecdsa.ImportSubjectPublicKeyInfo(keyBytes, out _);
+            return ecdsa.VerifyData(manifestBytes, sigBytes, HashAlgorithmName.SHA256);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public static UpdateManifest? ParseJson(string json)
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
         try
         {
             var manifest = JsonSerializer.Deserialize<UpdateManifest>(json);
-            if (manifest is null || string.IsNullOrWhiteSpace(manifest.Tag) || manifest.Assets.Count == 0)
+            if (manifest is null ||
+                string.IsNullOrWhiteSpace(manifest.Tag) ||
+                string.IsNullOrWhiteSpace(manifest.Version) ||
+                manifest.Assets.Count == 0)
             {
                 return null;
             }
@@ -101,8 +149,27 @@ public static class UpdateManifestParser
         return true;
     }
 
-    public static string DetectInstalledFlavor(string? baseDirectory = null)
+    public static bool IsPackagedMsix()
     {
+        try
+        {
+            int length = 0;
+            int rc = GetCurrentPackageFullName(ref length, null);
+            return rc != AppModelErrorNoPackage && length > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static string DetectInstalledFlavor(string? baseDirectory = null, bool? isMsixOverride = null)
+    {
+        if (isMsixOverride ?? IsPackagedMsix())
+        {
+            return "msix";
+        }
+
         var dir = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
         return File.Exists(Path.Combine(dir, "coreclr.dll")) ? "standalone" : "lightweight";
     }
@@ -119,6 +186,12 @@ public static class UpdateManifestParser
         string flavor,
         string arch)
     {
+        // MSIX packages are never updated by launching an Inno Setup .exe installer
+        if (string.Equals(flavor, "msix", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
         var exact = manifest.Assets.FirstOrDefault(a =>
             string.Equals(a.Flavor, flavor, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(a.Arch, arch, StringComparison.OrdinalIgnoreCase) &&
@@ -127,7 +200,7 @@ public static class UpdateManifestParser
 
         if (exact is not null) return exact;
 
-        // Safe fallback: standalone works on both standalone and lightweight machines of matching architecture
+        // Safe fallback for unpackaged installs: standalone works on both standalone and lightweight machines of matching arch
         return manifest.Assets.FirstOrDefault(a =>
             string.Equals(a.Flavor, "standalone", StringComparison.OrdinalIgnoreCase) &&
             string.Equals(a.Arch, arch, StringComparison.OrdinalIgnoreCase) &&
@@ -163,4 +236,7 @@ public static class UpdateManifestParser
         var hash = await SHA256.HashDataAsync(fs, cancellationToken);
         return Convert.ToHexString(hash).ToLowerInvariant();
     }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int GetCurrentPackageFullName(ref int packageFullNameLength, char[]? packageFullName);
 }

@@ -481,7 +481,8 @@ public partial class App : Application
             SearchOtherWindowTabs,
             FocusTabInWindow,
             BroadcastSettingsChanged,
-            BackupDatabaseBeforeUpdate);
+            BackupDatabaseBeforeUpdate,
+            RequestGracefulShutdownForUpdate);
 
         var ctx = new WindowSessionContext(
             isPrivateWindow,
@@ -680,8 +681,26 @@ public partial class App : Application
         var cleanVer = string.Concat(versionTag.Trim().TrimStart('v', 'V').Where(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_'));
         if (string.IsNullOrWhiteSpace(cleanVer)) cleanVer = "backup";
         var backupPath = $"{_appPaths.DatabasePath}.bak.preupdate.{cleanVer}";
-        db.BackupToFile(backupPath);
+        if (!db.BackupToFile(backupPath) || !SqliteDatabase.VerifyDatabaseIntegrity(backupPath))
+        {
+            try { if (File.Exists(backupPath)) File.Delete(backupPath); } catch { }
+            return null;
+        }
         return backupPath;
+    }
+
+    private void RequestGracefulShutdownForUpdate()
+    {
+        foreach (var win in _openWindows.ToList())
+        {
+            if (!win.IsClosed)
+            {
+                win.DispatcherQueue.TryEnqueue(() =>
+                {
+                    try { win.Close(); } catch { }
+                });
+            }
+        }
     }
 
     private IReadOnlyList<WindowTargetInfo> GetTransferTargets(Guid sourceWindowId, bool sourceIsPrivate)
@@ -829,7 +848,16 @@ public partial class App : Application
         services.AddSingleton(paths);
 
         var db = new SqliteDatabase(paths.DatabasePath, AppDatabaseMigrations.All);
-        db.EnsureSchema();
+        try
+        {
+            db.EnsureSchema();
+        }
+        catch (DatabaseMigrationException ex)
+        {
+            ShowMigrationFailureNotice(paths, ex);
+            Environment.Exit(2);
+            return;
+        }
         services.AddSingleton(db);
 
         var settingsStore = new SettingsStore(db);
@@ -882,4 +910,33 @@ public partial class App : Application
         {
         }
     }
+
+    private static void ShowMigrationFailureNotice(AppPaths paths, DatabaseMigrationException ex)
+    {
+        try
+        {
+            Directory.CreateDirectory(paths.LogsDirectory);
+            File.AppendAllText(
+                Path.Combine(paths.LogsDirectory, "crash.log"),
+                $"[{DateTimeOffset.Now:O}] DB_MIGRATION_FAILED: {LogSanitizer.SanitizeTextForLog(ex.Message)}\n");
+        }
+        catch
+        {
+        }
+
+        var backupNote = string.IsNullOrWhiteSpace(ex.BackupPath)
+            ? "No backup file was created before failure."
+            : $"Pre-migration backup preserved at:\n{ex.BackupPath}";
+
+        var msg =
+            "Mew Browser could not safely upgrade your profile database and stopped without deleting or overwriting any data.\n\n" +
+            $"Existing database preserved at:\n{paths.DatabasePath}\n\n" +
+            $"{backupNote}\n\n" +
+            $"Details: {ex.InnerException?.Message ?? ex.Message}";
+
+        NativeMessageBox(IntPtr.Zero, msg, "Mew Browser — Profile Upgrade Halted", 0x00000010u /* MB_ICONERROR */);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "MessageBoxW", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int NativeMessageBox(IntPtr hWnd, string text, string caption, uint type);
 }

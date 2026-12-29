@@ -11,6 +11,7 @@ public sealed class AppPaths
     public string FilterListsDirectory { get; }
     public string FaviconsDirectory { get; }
     public string LogsDirectory { get; }
+    public string UpdatesDirectory { get; }
     public string DownloadsFallbackDirectory { get; }
     public string CrashLockFilePath { get; }
     public string StartupStreakFilePath { get; }
@@ -28,6 +29,7 @@ public sealed class AppPaths
         FilterListsDirectory = Path.Combine(BaseDataDirectory, "FilterLists");
         FaviconsDirectory = Path.Combine(BaseDataDirectory, "Favicons");
         LogsDirectory = Path.Combine(BaseDataDirectory, "Logs");
+        UpdatesDirectory = Path.Combine(BaseDataDirectory, "Updates");
         CrashLockFilePath = Path.Combine(BaseDataDirectory, "running.lock");
         StartupStreakFilePath = Path.Combine(BaseDataDirectory, "startup.streak");
         DownloadsFallbackDirectory = Path.Combine(

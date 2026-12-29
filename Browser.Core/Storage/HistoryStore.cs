@@ -46,6 +46,47 @@ public sealed class HistoryStore
         cmd.ExecuteNonQuery();
     }
 
+    public int BatchImportVisits(IEnumerable<(string Url, string Title, DateTimeOffset LastVisitedUtc)> entries)
+    {
+        using var conn = _db.CreateConnection();
+        using var tx = conn.BeginTransaction();
+        int count = 0;
+
+        foreach (var (url, title, visitedUtc) in entries)
+        {
+            if (string.IsNullOrWhiteSpace(url) ||
+                url.StartsWith("about:", StringComparison.OrdinalIgnoreCase) ||
+                url.StartsWith("mew://", StringComparison.OrdinalIgnoreCase) ||
+                url.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText =
+                """
+                INSERT INTO history (url, title, visit_count, last_visited_utc)
+                VALUES ($u, $t, 1, $ts)
+                ON CONFLICT(url) DO UPDATE SET
+                    title = CASE WHEN length(excluded.title) > 0 THEN excluded.title ELSE history.title END,
+                    visit_count = history.visit_count + 1,
+                    last_visited_utc = CASE
+                        WHEN excluded.last_visited_utc > history.last_visited_utc THEN excluded.last_visited_utc
+                        ELSE history.last_visited_utc
+                    END;
+                """;
+            cmd.Parameters.AddWithValue("$u", url);
+            cmd.Parameters.AddWithValue("$t", string.IsNullOrWhiteSpace(title) ? url : title.Trim());
+            cmd.Parameters.AddWithValue("$ts", visitedUtc.ToUniversalTime().ToString("O"));
+            cmd.ExecuteNonQuery();
+            count++;
+        }
+
+        tx.Commit();
+        return count;
+    }
+
     public IReadOnlyList<HistoryEntry> Search(string? query = null, int limit = 100)
     {
         using var conn = _db.CreateConnection();

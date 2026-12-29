@@ -186,22 +186,23 @@ public static class ChromiumProfileImporter
             using var conn = new SqliteConnection(cs);
             conn.Open();
             using var cmd = conn.CreateCommand();
-            cmd.CommandText = "SELECT url, title FROM urls WHERE url LIKE 'http%' ORDER BY last_visit_time DESC LIMIT $lim";
+            cmd.CommandText = "SELECT url, title, last_visit_time FROM urls WHERE url LIKE 'http%' ORDER BY last_visit_time DESC LIMIT $lim";
             cmd.Parameters.AddWithValue("$lim", Math.Clamp(maxEntries, 1, 2000));
 
-            int count = 0;
+            var batch = new List<(string Url, string Title, DateTimeOffset LastVisitedUtc)>();
             using var r = cmd.ExecuteReader();
             while (r.Read())
             {
                 var url = r.GetString(0);
                 var title = r.IsDBNull(1) ? url : r.GetString(1);
+                long webkitMicros = r.IsDBNull(2) ? 0 : r.GetInt64(2);
                 if (IsSafeImportUrl(url))
                 {
-                    historyStore.RecordVisit(url, string.IsNullOrWhiteSpace(title) ? url : title);
-                    count++;
+                    DateTimeOffset visitedUtc = ConvertWebKitTimestamp(webkitMicros);
+                    batch.Add((url, string.IsNullOrWhiteSpace(title) ? url : title, visitedUtc));
                 }
             }
-            return count;
+            return batch.Count == 0 ? 0 : historyStore.BatchImportVisits(batch);
         }
         catch
         {
@@ -210,6 +211,31 @@ public static class ChromiumProfileImporter
         finally
         {
             try { if (File.Exists(tempCopy)) File.Delete(tempCopy); } catch { }
+        }
+    }
+
+    private static DateTimeOffset ConvertWebKitTimestamp(long webkitMicros)
+    {
+        if (webkitMicros <= 0)
+        {
+            return DateTimeOffset.UtcNow;
+        }
+
+        try
+        {
+            // Chromium stores microseconds since 1601-01-01 UTC; 1 microsecond = 10 FileTime ticks
+            long ticks = webkitMicros * 10L;
+            var epoch = new DateTimeOffset(1601, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            var maxSafeTicks = (DateTimeOffset.UtcNow.AddDays(1) - epoch).Ticks;
+            if (ticks <= 0 || ticks > maxSafeTicks)
+            {
+                return DateTimeOffset.UtcNow;
+            }
+            return epoch.AddTicks(ticks);
+        }
+        catch
+        {
+            return DateTimeOffset.UtcNow;
         }
     }
 

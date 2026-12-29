@@ -1,4 +1,6 @@
-# Mew Browser — Performance Benchmark Report (`v1.2.0`)
+# Mew Browser — Historical Performance Benchmark Report (`v1.2.0` Baseline)
+
+> **Historical Baseline Notice**: This document captures the `v1.2.0` benchmark comparison against Microsoft Edge. For current `v1.4.x` post-remediation verification and QA status, see [QA_MATRIX.md](QA_MATRIX.md).
 
 All measurements for `v1.2.0` were captured directly on the target Windows machine (`Windows 10.0.26300.0`, `x64`, `96 DPI`, Intel Core Ultra 7 155H, `15.4 GB` RAM, WebView2 Runtime `159.0.4402.78`, `.NET 10.0.16`) after the final code edit using isolated temporary profiles (`%TEMP%\MewBrowserVerify_<pid>`).
 

@@ -17,15 +17,25 @@ public sealed partial class SettingsDialog : ContentDialog
 {
     private readonly BrowserSettings _settings;
     private readonly Func<string, string?>? _backupDbCallback;
+    private readonly Action? _gracefulShutdownCallback;
+    private readonly string _updatesBaseDirectory;
     private string? _latestReleaseUrl;
     private UpdateCheckResult? _latestUpdate;
     private UpdateDownloadVerificationResult? _verifiedDownload;
     private CancellationTokenSource? _downloadCts;
 
-    public SettingsDialog(BrowserSettings settings, Func<string, string?>? backupDbCallback = null)
+    public SettingsDialog(
+        BrowserSettings settings,
+        Func<string, string?>? backupDbCallback = null,
+        Action? gracefulShutdownCallback = null,
+        string? updatesBaseDirectory = null)
     {
         _settings = settings;
         _backupDbCallback = backupDbCallback;
+        _gracefulShutdownCallback = gracefulShutdownCallback;
+        _updatesBaseDirectory = string.IsNullOrWhiteSpace(updatesBaseDirectory)
+            ? new AppPaths().UpdatesDirectory
+            : updatesBaseDirectory;
         InitializeComponent();
         LoadValues();
         PrimaryButtonClick += OnSaveClicked;
@@ -179,7 +189,7 @@ public sealed partial class SettingsDialog : ContentDialog
         {
             _latestReleaseUrl = res.ReleaseUrl;
             OpenReleasePageBtn.Visibility = Visibility.Visible;
-            if (res.HasVerifiedMetadata && res.SelectedAsset is not null)
+            if (res.IsAutoInstallSupported && res.HasVerifiedMetadata && res.SelectedAsset is not null)
             {
                 DownloadVerifyUpdateBtn.Visibility = Visibility.Visible;
             }
@@ -189,7 +199,7 @@ public sealed partial class SettingsDialog : ContentDialog
 
     private async void DownloadVerifyUpdateBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_latestUpdate?.SelectedAsset is not { } asset) return;
+        if (_latestUpdate?.IsAutoInstallSupported != true || _latestUpdate.SelectedAsset is not { } asset) return;
 
         _downloadCts?.Cancel();
         _downloadCts = new CancellationTokenSource();
@@ -203,7 +213,8 @@ public sealed partial class SettingsDialog : ContentDialog
         UpdateConsentPanel.Visibility = Visibility.Collapsed;
         UpdateResultText.Text = $"Downloading {asset.Name}...";
 
-        var updatesDir = Path.Combine(Path.GetTempPath(), "MewBrowserUpdates", _latestUpdate.LatestVersion.TrimStart('v', 'V'));
+        var safeVersionDir = AppUpdateChecker.SanitizeStagingVersionSegment(_latestUpdate.LatestVersion);
+        var updatesDir = Path.Combine(_updatesBaseDirectory, safeVersionDir);
         var progress = new Progress<(long ReceivedBytes, long TotalBytes)>(p =>
         {
             DispatcherQueue.TryEnqueue(() =>
@@ -219,7 +230,7 @@ public sealed partial class SettingsDialog : ContentDialog
         var verifyRes = await AppUpdateChecker.DownloadAndVerifyUpdateAsync(
             asset,
             updatesDir,
-            requireAuthenticodeSignature: false,
+            requireAuthenticodeSignature: true,
             progress: progress,
             cancellationToken: ct);
 
@@ -248,32 +259,64 @@ public sealed partial class SettingsDialog : ContentDialog
         _downloadCts?.Cancel();
     }
 
-    private void LaunchVerifiedInstallerBtn_Click(object sender, RoutedEventArgs e)
+    private async void LaunchVerifiedInstallerBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (_verifiedDownload is not { Succeeded: true, VerifiedInstallerPath: { } installerPath } ||
+        if (_latestUpdate?.SelectedAsset is not { } asset ||
+            _verifiedDownload is not { Succeeded: true, VerifiedInstallerPath: { } installerPath } ||
             !File.Exists(installerPath))
         {
             UpdateResultText.Text = "Verified installer file missing; please download again.";
             return;
         }
 
+        LaunchVerifiedInstallerBtn.IsEnabled = false;
         try
         {
-            var backupPath = _backupDbCallback?.Invoke(_latestUpdate?.LatestVersion ?? "update");
-            if (!string.IsNullOrWhiteSpace(backupPath))
+            // 1. Back up and verify SQLite profile before final pre-launch verification and execution
+            if (_backupDbCallback is not null)
             {
-                UpdateResultText.Text = $"Profile backed up cleanly. Launching {Path.GetFileName(installerPath)}...";
+                var backupPath = _backupDbCallback.Invoke(_latestUpdate?.LatestVersion ?? "update");
+                if (string.IsNullOrWhiteSpace(backupPath))
+                {
+                    UpdateResultText.Text = "Update launch aborted: failed to create and verify SQLite profile backup.";
+                    return;
+                }
+                UpdateResultText.Text = "Profile backed up cleanly. Revalidating installer signature and integrity...";
+            }
+            else
+            {
+                UpdateResultText.Text = "Revalidating installer signature and integrity...";
             }
 
-            Process.Start(new ProcessStartInfo(installerPath, "/CLOSEAPPLICATIONS")
+            // 2. Revalidate SHA-256 & pinned Authenticode and launch while holding FileShare.Read lock
+            var preLaunchCheck = await AppUpdateChecker.RevalidateAndLaunchStagedInstallerAsync(
+                asset,
+                installerPath,
+                path => Process.Start(new ProcessStartInfo(path, "/CLOSEAPPLICATIONS")
+                {
+                    UseShellExecute = true
+                }),
+                requireAuthenticodeSignature: true);
+            if (!IsLoaded) return;
+
+            if (!preLaunchCheck.Succeeded || string.IsNullOrWhiteSpace(preLaunchCheck.VerifiedInstallerPath))
             {
-                UseShellExecute = true
-            });
+                _verifiedDownload = null;
+                UpdateConsentPanel.Visibility = Visibility.Collapsed;
+                UpdateResultText.Text = preLaunchCheck.StatusMessage;
+                return;
+            }
+
+            _gracefulShutdownCallback?.Invoke();
             Hide();
         }
         catch (Exception ex)
         {
             UpdateResultText.Text = $"Failed launching installer: {ex.Message}";
+        }
+        finally
+        {
+            LaunchVerifiedInstallerBtn.IsEnabled = true;
         }
     }
 

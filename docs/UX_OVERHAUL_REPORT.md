@@ -1,4 +1,6 @@
-# Mew Browser (`v1.2.0`) — UX, Interaction & Windows Native Experience Overhaul Report
+# Mew Browser (`v1.2.0`) — Historical UX, Interaction & Windows Native Experience Overhaul Report
+
+> **Historical Baseline Notice**: This report covers the `v1.2.0` UX overhaul milestone. For current `v1.4.x` verification coverage, see [QA_MATRIX.md](QA_MATRIX.md).
 
 **Date:** 2026-12-28  
 **Target Build:** `1.2.0` (`Release | x64`, `.NET 10.0.16`, `Microsoft.WindowsAppSDK.WinUI 2.7.2`, WebView2 Runtime `159.0.4402.78`)  

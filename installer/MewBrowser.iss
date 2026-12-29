@@ -24,6 +24,7 @@ PrivilegesRequiredOverridesAllowed=dialog
 WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0.19041
 DisableProgramGroupPage=yes
 CloseApplications=yes
 CloseApplicationsFilter=MewBrowser.exe
@@ -92,6 +93,124 @@ begin
     HasDotNet10InDir(ExpandConstant('{localappdata}\Microsoft\dotnet\shared\Microsoft.NETCore.App'));
 end;
 
+function TryParseDotQuadMinVersion(const VerStr: String; MinMaj, MinMin, MinBuild: Integer): Boolean;
+var
+  S, Part: String;
+  DotPos, Idx: Integer;
+  Nums: array[0..3] of Integer;
+  C: Char;
+  I: Integer;
+begin
+  Result := False;
+  if VerStr = '' then Exit;
+  for I := 1 to Length(VerStr) do
+  begin
+    C := VerStr[I];
+    if not (((C >= '0') and (C <= '9')) or (C = '.')) then Exit;
+  end;
+
+  S := VerStr;
+  for Idx := 0 to 3 do Nums[Idx] := 0;
+  Idx := 0;
+  while (S <> '') and (Idx < 4) do
+  begin
+    DotPos := Pos('.', S);
+    if DotPos > 0 then
+    begin
+      Part := Copy(S, 1, DotPos - 1);
+      Delete(S, 1, DotPos);
+    end
+    else
+    begin
+      Part := S;
+      S := '';
+    end;
+    if Part = '' then Exit;
+    Nums[Idx] := StrToIntDef(Part, -1);
+    if Nums[Idx] < 0 then Exit;
+    Inc(Idx);
+  end;
+  if (S <> '') or (Idx < 3) then Exit;
+
+  Result :=
+    (Nums[0] > MinMaj) or
+    ((Nums[0] = MinMaj) and (Nums[1] > MinMin)) or
+    ((Nums[0] = MinMaj) and (Nums[1] = MinMin) and (Nums[2] >= MinBuild));
+end;
+
+function MatchesX64PkgMinVersion(const PkgName, Prefix: String; MinMaj, MinMin, MinBuild: Integer): Boolean;
+var
+  SuffixPos: Integer;
+  VerStr: String;
+begin
+  Result := False;
+  if Pos(Prefix, PkgName) <> 1 then Exit;
+  SuffixPos := Pos('_x64__8wekyb3d8bbwe', PkgName);
+  if SuffixPos <= Length(Prefix) then Exit;
+  VerStr := Copy(PkgName, Length(Prefix) + 1, SuffixPos - Length(Prefix) - 1);
+  Result := TryParseDotQuadMinVersion(VerStr, MinMaj, MinMin, MinBuild);
+end;
+
+function MatchesX64DdlmMinVersion(const PkgName: String; MinMaj, MinMin, MinBuild: Integer): Boolean;
+var
+  TagPos, SuffixPos: Integer;
+  VerStr: String;
+begin
+  Result := False;
+  if Pos('Microsoft.WinAppRuntime.DDLM.', PkgName) <> 1 then Exit;
+  TagPos := Pos('-x6_', PkgName);
+  SuffixPos := Pos('_x64__8wekyb3d8bbwe', PkgName);
+  if (TagPos <= 0) or (SuffixPos <= TagPos + 4) then Exit;
+  VerStr := Copy(PkgName, TagPos + 4, SuffixPos - (TagPos + 4));
+  Result := TryParseDotQuadMinVersion(VerStr, MinMaj, MinMin, MinBuild);
+end;
+
+procedure ScanPackagesArray(const Subkeys: TArrayOfString; var HasFramework, HasBootstrap: Boolean);
+var
+  I: Integer;
+begin
+  for I := 0 to GetArrayLength(Subkeys) - 1 do
+  begin
+    if not HasFramework then
+      HasFramework := MatchesX64PkgMinVersion(Subkeys[I], 'Microsoft.WindowsAppRuntime.2_', 2, 7, 2);
+    if not HasBootstrap then
+    begin
+      HasBootstrap :=
+        MatchesX64PkgMinVersion(Subkeys[I], 'MicrosoftCorporationII.WinAppRuntime.Main.2_', 2, 7, 2) or
+        MatchesX64DdlmMinVersion(Subkeys[I], 2, 7, 2);
+    end;
+    if HasFramework and HasBootstrap then Exit;
+  end;
+end;
+
+function IsWindowsAppRuntime272Installed: Boolean;
+var
+  Subkeys: TArrayOfString;
+  HasFramework, HasBootstrap: Boolean;
+begin
+  HasFramework := False;
+  HasBootstrap := False;
+
+  if RegGetSubkeyNames(
+       HKCU,
+       'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages',
+       Subkeys) then
+  begin
+    ScanPackagesArray(Subkeys, HasFramework, HasBootstrap);
+  end;
+
+  if (not (HasFramework and HasBootstrap)) and
+     RegGetSubkeyNames(
+       HKLM64,
+       'SOFTWARE\Microsoft\Windows\CurrentVersion\Appx\AppxAllUserStore\Applications',
+       Subkeys) then
+  begin
+    ScanPackagesArray(Subkeys, HasFramework, HasBootstrap);
+  end;
+
+  Result := HasFramework and HasBootstrap;
+end;
+
 procedure DeleteAppPayload(const Dir: String);
 var
   FindRec: TFindRec;
@@ -146,9 +265,9 @@ begin
     end;
   end;
 
-  if not IsDotNet10Installed then
+  if (not IsDotNet10Installed) or (not IsWindowsAppRuntime272Installed) then
   begin
-    if MsgBox('This Lightweight installer requires .NET 10 Runtime (and Windows App Runtime 2.7.2), which were not detected on this PC.'#13#10#13#10'For a zero-prerequisite install, download MewBrowserSetup-Standalone-win-x64.exe instead.'#13#10#13#10'Continue Lightweight installation anyway?', mbConfirmation, MB_YESNO) = IDNO then
+    if MsgBox('This Lightweight installer requires .NET 10 Desktop Runtime and Windows App Runtime 2.7.2 (x64), one or both of which were not detected on this PC.'#13#10#13#10'For a zero-prerequisite install, download MewBrowserSetup-Standalone-win-x64.exe instead.'#13#10#13#10'Continue Lightweight installation anyway?', mbConfirmation, MB_YESNO) = IDNO then
     begin
       Result := False;
     end;

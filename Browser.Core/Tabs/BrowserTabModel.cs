@@ -22,6 +22,7 @@ public sealed class BrowserTabModel
     public bool IsMuted { get; set; }
     public bool HasUnsavedInputHint { get; set; }
     public bool IsReaderModeActive { get; set; }
+    public bool HasCustomZoom { get; set; }
     public double ZoomFactor { get; set; } = 1.0;
     public double SavedScrollY { get; set; }
     public int OrderIndex { get; set; }

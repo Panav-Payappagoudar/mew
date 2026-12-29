@@ -10,11 +10,14 @@ namespace Browser.Core.Utilities;
 /// </summary>
 public static partial class LogSanitizer
 {
-    [GeneratedRegex(@"(?:view-source:)?(?:https?|file)://[^\s""'<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"(?:view-source:)?(?:https?|wss?|ftp|file)://[^\s""'<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex EmbeddedUrlRegex();
 
-    [GeneratedRegex(@"[A-Za-z]:\\(?:Users|Documents and Settings)\\[^\r\n""'<>|*?]+?(?=\s|$|[""'<>])", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
-    private static partial Regex WindowsUserProfilePathRegex();
+    [GeneratedRegex(@"\\\\[^\s\\""'<>|*?]+\\(?:[^\r\n\\""'<>|*?]+\\)*[^\r\n\s""'<>|*?]+", RegexOptions.Compiled)]
+    private static partial Regex UncPathRegex();
+
+    [GeneratedRegex(@"[A-Za-z]:\\(?:[^\r\n\\""'<>|*?]+\\)*[^\r\n\s""'<>|*?]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    private static partial Regex WindowsDrivePathRegex();
 
     public static string SanitizeUrlForLog(string? url, bool isPrivate = false)
     {
@@ -37,7 +40,10 @@ public static partial class LogSanitizer
         if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
         {
             if (uri.Scheme.Equals("http", StringComparison.OrdinalIgnoreCase) ||
-                uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
+                uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase) ||
+                uri.Scheme.Equals("ws", StringComparison.OrdinalIgnoreCase) ||
+                uri.Scheme.Equals("wss", StringComparison.OrdinalIgnoreCase) ||
+                uri.Scheme.Equals("ftp", StringComparison.OrdinalIgnoreCase))
             {
                 return $"{uri.Scheme.ToLowerInvariant()}://{uri.Authority}";
             }
@@ -83,6 +89,7 @@ public static partial class LogSanitizer
         }
 
         var scrubbedUrls = EmbeddedUrlRegex().Replace(text, m => SanitizeUrlForLog(m.Value, isPrivate: false));
-        return WindowsUserProfilePathRegex().Replace(scrubbedUrls, "[redacted-local-path]");
+        var scrubbedUnc = UncPathRegex().Replace(scrubbedUrls, "[redacted-unc-path]");
+        return WindowsDrivePathRegex().Replace(scrubbedUnc, "[redacted-local-path]");
     }
 }

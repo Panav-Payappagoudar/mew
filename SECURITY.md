@@ -15,12 +15,12 @@ WebView2 security patches are delivered independently by Microsoft's Evergreen W
 **Please do not report security vulnerabilities in public GitHub Issues.**
 
 Instead:
-1. Go to the repository's **Security** tab on GitHub: `https://github.com/Panav-Payappagoudar/mew/security/advisories/new` and open a **Private Vulnerability Report** ("Report a vulnerability").
+1. Check the repository's **Security** tab (`https://github.com/Panav-Payappagoudar/mew/security/advisories/new`). If GitHub Private Vulnerability Reporting is enabled, submit a private report ("Report a vulnerability") directly there.
 2. Include:
    - Mew version and Windows version/build
    - Clear reproduction steps or proof-of-concept
    - Impact scope (e.g., renderer escape, origin bypass, Private browsing data leak, update verification bypass, local privilege escalation)
-3. If Private Vulnerability Reporting is temporarily unavailable, open an issue without exploit details asking a maintainer for a private contact channel.
+3. If Private Vulnerability Reporting is not currently enabled or unavailable on the repository, open an issue **without** exploit details asking the maintainer to enable Private Vulnerability Reporting or provide a private contact channel.
 
 ## Vulnerability Handling & Dependency Policy
 

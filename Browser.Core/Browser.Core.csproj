@@ -7,6 +7,33 @@
     <AssemblyName>Browser.Core</AssemblyName>
   </PropertyGroup>
 
+  <PropertyGroup>
+    <MewManifestPublicKeySpki Condition="'$(MewManifestPublicKeySpki)' == ''">$(MEW_EMBED_MANIFEST_SPKI)</MewManifestPublicKeySpki>
+    <MewPublisherSubject Condition="'$(MewPublisherSubject)' == ''">$(MEW_EMBED_PUBLISHER_SUBJECT)</MewPublisherSubject>
+    <MewPublisherThumbprint Condition="'$(MewPublisherThumbprint)' == ''">$(MEW_EMBED_PUBLISHER_THUMBPRINT)</MewPublisherThumbprint>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute" Condition="'$(MewManifestPublicKeySpki)' != ''">
+      <_Parameter1>MewManifestPublicKeySpki</_Parameter1>
+      <_Parameter2>$(MewManifestPublicKeySpki)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute" Condition="'$(MewPublisherSubject)' != ''">
+      <_Parameter1>MewPublisherSubject</_Parameter1>
+      <_Parameter2>$(MewPublisherSubject)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute" Condition="'$(MewPublisherThumbprint)' != ''">
+      <_Parameter1>MewPublisherThumbprint</_Parameter1>
+      <_Parameter2>$(MewPublisherThumbprint)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <PropertyGroup>
+    <MewManifestPublicKeySpki Condition="'$(MewManifestPublicKeySpki)' == ''">$(MEW_EMBED_MANIFEST_SPKI)</MewManifestPublicKeySpki>
+    <MewPublisherSubject Condition="'$(MewPublisherSubject)' == ''">$(MEW_EMBED_PUBLISHER_SUBJECT)</MewPublisherSubject>
+    <MewPublisherThumbprint Condition="'$(MewPublisherThumbprint)' == ''">$(MEW_EMBED_PUBLISHER_THUMBPRINT)</MewPublisherThumbprint>
+  </PropertyGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />

@@ -13,4 +13,5 @@ public sealed record WindowCoordinationCallbacks(
     Func<Guid, bool, string, IReadOnlyList<OmniboxSuggestion>> SearchOtherWindowTabs,
     Action<Guid, Guid> FocusTabInWindow,
     Action? BroadcastSettingsChanged = null,
-    Func<string, string?>? BackupDatabaseBeforeUpdate = null);
+    Func<string, string?>? BackupDatabaseBeforeUpdate = null,
+    Action? RequestGracefulShutdownForUpdate = null);

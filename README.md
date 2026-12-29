@@ -9,18 +9,18 @@ Inspired by the restrained minimalism and resource discipline of Search Browser 
 ## Download & Install (`v1.4.0`)
 
 1. Go to the [Latest GitHub Release](https://github.com/Panav-Payappagoudar/mew/releases/latest).
-2. **Recommended for most Windows users**: Download **`MewBrowserSetup-Standalone-win-x64.exe`** (`44.66 MB`).
+2. **Recommended for most Windows users**: Download **`MewBrowserSetup-Standalone-win-x64.exe`** (`44.65 MiB`).
    - Zero extra runtime prerequisites (bundles .NET 10 + Windows App Runtime; uses built-in Windows Edge WebView2 Runtime).
-3. **Power-user / Minimal alternative**: `MewBrowserSetup-win-x64.exe` (`8.65 MB`, requires `.NET 10 Desktop Runtime` + `Windows App Runtime 2.7.2` + `WebView2`).
-   - *(Technical preview only)* `MewBrowser-win-x64.msix` (`11.36 MB`) requires Windows Developer Mode or local cert trust until CI Authenticode signing is provisioned ([Release & Signing Guide](docs/RELEASE_AND_SIGNING.md)).
-4. **Verify Integrity**: Compare downloads against `SHA256SUMS.txt` on the release page:
+3. **Power-user / Minimal alternative**: `MewBrowserSetup-win-x64.exe` (`8.71 MiB`, requires `.NET 10 Desktop Runtime` + `Windows App Runtime 2.7.2` + `WebView2`).
+   - *(Technical preview only)* `MewBrowser-win-x64.msix` (`11.42 MiB`) requires Windows Developer Mode or local cert trust until CI Authenticode signing is provisioned ([Release & Signing Guide](docs/RELEASE_AND_SIGNING.md)).
+4. **Verify Integrity**: Compare downloads against `SHA256SUMS.txt` on the release page (and verify CI provenance with `gh attestation verify`):
    ```powershell
    Get-FileHash .\MewBrowserSetup-Standalone-win-x64.exe -Algorithm SHA256
    ```
-5. **Update**: Inside Mew, open **Settings (`Ctrl+,`) → Check for Updates** to download updates over HTTPS with `update-manifest.json` SHA-256 verification, signature checking, and automatic `mew.db` profile backup before installation.
+5. **Update**: Inside Mew, open **Settings (`Ctrl+,`) → Check for Updates**. When both manifest ECDSA signing (`update-manifest.json.sig`) and trusted Authenticode publisher signing are provisioned in the release build, Mew downloads into a restricted local staging folder, verifies SHA-256 + Authenticode publisher identity, backs up `mew.db`, and revalidates before launch; on unsigned community builds, in-app auto-install stays disabled and Settings opens GitHub Releases cleanly for manual download and `SHA256SUMS.txt` verification.
 6. **Uninstall**: Use **Windows Settings → Apps → Installed apps → Mew Browser → Uninstall**. Interactive uninstall preserves `%LOCALAPPDATA%\MewBrowser` by default and prompts before removing bookmarks/history.
 
-> **SmartScreen Notice**: Current community releases (`v1.4.0`) are SHA-256 verified and built via GitHub Artifact Attestations, but not yet Authenticode-signed. See [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) and [RELEASE_AND_SIGNING.md](docs/RELEASE_AND_SIGNING.md).
+> **SmartScreen & Signing Notice**: Current public builds (`v1.4.0`) include SHA-256 checksums and GitHub Artifact Attestations (proving CI build provenance), which are distinct from Windows Authenticode publisher code signing. Until an Authenticode certificate is provisioned, SmartScreen prompts appear on first run. See [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) and [RELEASE_AND_SIGNING.md](docs/RELEASE_AND_SIGNING.md).
 
 ---
 
@@ -57,7 +57,7 @@ Inspired by the restrained minimalism and resource discipline of Search Browser 
 # Build solution (Release x64)
 dotnet build Browser.sln -c Release -p:Platform=x64
 
-# Run all 68 unit tests
+# Run the automated unit test suite
 dotnet test Tests\Browser.Tests\Browser.Tests.csproj -c Release -p:Platform=x64 --no-build
 
 # Publish framework-dependent (Lightweight) & Standalone payloads

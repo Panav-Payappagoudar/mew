@@ -2,21 +2,21 @@
 
 This matrix explicitly separates verified automated results from manual, physical-hardware, and external-account checks. No unexecuted check is marked passed.
 
-## 1. Automated Verification (Executed on `v1.4.0` Final Build)
+## 1. Automated Verification (Executed on `v1.4.x` Post-Remediation Build)
 
 | Suite / Check | Scope | Result (`2026-12-29`) |
 |---|---|---|
 | `dotnet build Browser.sln -c Release -p:Platform=x64` | Full solution (`net10.0-windows10.0.19041.0`) | **PASSED** (`0 Warning(s), 0 Error(s)`) |
-| `dotnet test Tests\Browser.Tests\Browser.Tests.csproj` | 68 xUnit tests (core, storage migrations `v1->v3`, M1 `LogSanitizer`/`StartupRecoveryPolicy`, M4 SHA-256/resume/tamper rejection, M5 `SiteZoomStore`/`ChromiumProfileImporter`) | **PASSED** (`68/68`, `0` skipped) |
+| `dotnet test Tests\Browser.Tests\Browser.Tests.csproj` | 76 xUnit tests (core, SQLite migration rollback & backup-failure abort without quarantine, M1 UNC/arbitrary-drive/spaces/ws/ftp `LogSanitizer`, M4 real `WinVerifyTrust` Authenticode + mandatory pin fail-closed + ECDSA manifest sig + TOCTOU write-lock-during-launch + ACL staging + channel/tag/MSIX isolation, M5 `SiteZoomStore` propagation across live/suspended/unloaded tabs + batched WebKit-timestamp Chrome importer) | **PASSED** (`76/76`, `0` skipped) |
 | `dotnet list package --vulnerable --include-transitive` | Direct & transitive NuGet packages | **PASSED** (`0` vulnerable packages) |
 | `MewBrowser.exe --m1-security=...` | Live multi-window Settings propagation, zero leak over 5 setting cycles, redacted normal+private logs, private permission isolation & close cleanup, `AreHostObjectsAllowed=false`, cross-origin `<iframe>` web-message rejection | **PASSED** (`M1_EXIT=0`, `8/8` checks `true`) |
 | `MewBrowser.exe --stage1-stability=...` | Schema `v3`, 6-window EventHandler churn (`1->1`), renderer crash + reload recovery, Reader toggle cleanup, mid-nav tab close | **PASSED** (`STAGE1_EXIT=0`) |
 | `MewBrowser.exe --stage2-oauth-window=...` | Unsolicited popup banner, trusted OAuth popup + `window.opener` `postMessage` + `window.close()`, shared normal SSO cookie, private isolation, cross-window tab transfer, `WebAuthn`, GitHub/Google/Microsoft login page loads | **PASSED** (`STAGE2_EXIT=0`, `14/14` `true`) |
-| `MewBrowser.exe --stage3-library-session=...` | Schema `v3`, Bookmarks Bar + HTML round-trip, bookmark dedup, normal vs private history + range clear, closed-tab restore across restart, real HTTP download Pause/Resume/Complete/Cancel/Duplicate/Private isolation | **PASSED** (`STAGE3_EXIT=0`, `12/12` `true`) |
+| `MewBrowser.exe --stage3-library-session=...` | Schema `v3`, Bookmarks Bar + HTML round-trip, bookmark dedup, normal vs private history + range clear, closed-tab restore across restart, real HTTP download Pause/Resume/Complete/Cancel/Duplicate/Private isolation | **PASSED** (`STAGE3_EXIT=0`, `13/13` `true`) |
 | `MewBrowser.exe --stage4-security-privacy=...` | Live HTTPS TLS inspection (`"YE2 (TLS 1.3)"`), untrusted self-signed cert default block, `http->file://` block vs explicit `file://` allow, single-cookie delete, origin storage clear, notification deny/revoke, private zero persistence | **PASSED** (`STAGE4_EXIT=0`, `8/8` `true`) |
 | `MewBrowser.exe --stage6-polish=...` | Default zoom, `view-source:` (`Ctrl+U`), DevTools (`F12`), `GoHome` (`Alt+Home`), Mute badge sync, `Esc` stop load, multi-window close W1->W2 retention & closed-tab restore | **PASSED** (`STAGE6_EXIT=0`, `7/7` `true`) |
-| `MewBrowser.exe --ux-audit=...` | Startup `1,223 ms`, idle CPU `0.14%`, window sizing/fullscreen/shortcuts/theme/tab churn/Spaces/SplitView/menus, 4-tab live web memory + churn recovery | **PASSED** (`UX_EXIT=0`) |
-| Packaging (`ISCC` + `Build-Msix.ps1` + SHA-256 + SBOM) | Built `Standalone` (`44.66 MB`), `Lightweight` (`8.65 MB`), `MSIX` (`11.36 MB`), `SHA256SUMS.txt`, `update-manifest.json`, `sbom-dotnet.json` | **PASSED** |
+| `MewBrowser.exe --ux-audit=...` | Multi-window, sizing/fullscreen/shortcuts/theme/tab churn/Spaces/SplitView/menus, 4-tab live web memory + churn recovery | **PASSED** (`UX_EXIT=0`) |
+| Packaging (`ISCC` + `generate-cyclonedx-sbom.ps1`) | Compiled `MewBrowserSetup-win-x64.exe` (with `.NET 10` + `WindowsAppRuntime 2.7.2` Appx `Packages` checks) & `MewBrowserSetup-Standalone-win-x64.exe`; generated CycloneDX 1.5 shipping SBOM (`27` components including resolved `e_sqlite3` + `WebView2Loader.dll`, `0` test deps) | **PASSED** |
 
 ---
 

@@ -1,4 +1,6 @@
-# Mew Browser — Testing Report (`v1.2.0`)
+# Mew Browser — Historical Testing Report (`v1.2.0` Baseline)
+
+> **Historical Baseline Notice**: This report covers the `v1.2.0` testing baseline. For current `v1.4.x` verification coverage, see [QA_MATRIX.md](QA_MATRIX.md).
 
 *(See also [UX Overhaul Report (v1.2.0)](UX_OVERHAUL_REPORT.md), [Hardening Audit Report (v1.1.2)](HARDENING_AUDIT_REPORT.md), and [Performance Benchmarks](BENCHMARKS.md).)*
 

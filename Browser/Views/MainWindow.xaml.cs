@@ -406,12 +406,18 @@ public sealed partial class MainWindow : Window
                     _lastAppliedZoomOrigins[tab.Id] = origin;
                     if (Math.Abs(factor - _settings.DefaultZoomFactor) < 0.01)
                     {
+                        tab.HasCustomZoom = false;
                         _siteZoomStore?.ClearZoom(origin);
                     }
                     else
                     {
+                        tab.HasCustomZoom = true;
                         _siteZoomStore?.SetZoom(origin, factor);
                     }
+                }
+                else if (tab is not null)
+                {
+                    tab.HasCustomZoom = Math.Abs(factor - _settings.DefaultZoomFactor) >= 0.01;
                 }
             }
         };
@@ -1186,7 +1192,11 @@ public sealed partial class MainWindow : Window
                               (RootGrid.RequestedTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
         host.SetThemeBackground(effectiveLight);
         var defaultForTab = ResolveDesiredZoomForUrl(tab.Url, isPriv);
-        var initialZoom = Math.Abs(tab.ZoomFactor - 1.0) > 0.01 ? tab.ZoomFactor : defaultForTab;
+        var hasPerSiteZoom = !isPriv && _siteZoomStore?.GetZoom(tab.Url) is not null;
+        tab.HasCustomZoom = hasPerSiteZoom;
+        var initialZoom = (tab.HasCustomZoom && Math.Abs(tab.ZoomFactor - 1.0) > 0.01)
+            ? tab.ZoomFactor
+            : defaultForTab;
         host.InitializeDefaultZoomFactor(initialZoom);
         tab.ZoomFactor = host.ZoomFactor;
         control.Visibility = Visibility.Collapsed;
@@ -1501,6 +1511,13 @@ public sealed partial class MainWindow : Window
             if (wasSuspended)
             {
                 _ = _lifecycleCoordinator.RestoreNormalPowerForTabAsync(host, active.Url);
+                double desiredOnResume = ResolveDesiredZoomForUrl(active.Url, active.IsPrivate || _sessionContext.IsPrivateWindow);
+                if (Math.Abs(host.ZoomFactor - desiredOnResume) > 0.01 || Math.Abs(active.ZoomFactor - desiredOnResume) > 0.01 ||
+                    !(active.IsPrivate || _sessionContext.IsPrivateWindow) || !active.HasCustomZoom)
+                {
+                    await host.SetZoomFactorAsync(desiredOnResume);
+                    active.ZoomFactor = desiredOnResume;
+                }
             }
         }
 
@@ -2072,13 +2089,7 @@ public sealed partial class MainWindow : Window
     }
 
     private double ResolveDesiredZoomForUrl(string? url, bool isPrivate)
-    {
-        if (!isPrivate && _siteZoomStore?.GetZoom(url) is { } storedZoom)
-        {
-            return storedZoom;
-        }
-        return _settings.DefaultZoomFactor;
-    }
+        => SiteZoomStore.ResolveDesiredZoomForTab(url, isPrivate, _siteZoomStore, _settings.DefaultZoomFactor);
 
     private void RootGrid_DragOver(object sender, DragEventArgs e)
     {
@@ -2200,6 +2211,28 @@ public sealed partial class MainWindow : Window
         if (ViewModel.ShowBookmarksBar) ViewModel.RefreshBookmarksBar();
         _lifecycleCoordinator.SyncTimerState();
         ViewModel.RefreshShortcutHints();
+        SiteZoomStore.PropagateDefaultZoomToTabs(
+            ViewModel.TabManager.Tabs,
+            _sessionContext.IsPrivateWindow,
+            _siteZoomStore,
+            _settings.DefaultZoomFactor,
+            id => _tabHosts.ContainsKey(id),
+            (tab, desiredZoom) =>
+            {
+                if (_tabHosts.TryGetValue(tab.Id, out var host))
+                {
+                    if (tab.LifecycleState == TabLifecycleState.Suspended || host.IsSuspended)
+                    {
+                        host.InitializeDefaultZoomFactor(desiredZoom);
+                        tab.ZoomFactor = desiredZoom;
+                    }
+                    else if (Math.Abs(host.ZoomFactor - desiredZoom) > 0.01)
+                    {
+                        _ = host.SetZoomFactorAsync(desiredZoom);
+                        tab.ZoomFactor = desiredZoom;
+                    }
+                }
+            });
         var focusedTab = ViewModel.FocusedTargetTab;
         var focusedHost = focusedTab is not null && _tabHosts.TryGetValue(focusedTab.Id, out var fh) ? fh : null;
         ViewModel.RefreshSiteShieldState(focusedTab, focusedHost);
@@ -2234,7 +2267,10 @@ public sealed partial class MainWindow : Window
 
     private async Task ShowSettingsDialogAsync()
     {
-        var dialog = new SettingsDialog(_settings, _sessionContext.Coordinator?.BackupDatabaseBeforeUpdate);
+        var dialog = new SettingsDialog(
+            _settings,
+            _sessionContext.Coordinator?.BackupDatabaseBeforeUpdate,
+            _sessionContext.Coordinator?.RequestGracefulShutdownForUpdate);
         if (await ShowModalDialogAsync(dialog) == ContentDialogResult.Primary)
         {
             await _settingsStore.SaveAsync(_settings);
