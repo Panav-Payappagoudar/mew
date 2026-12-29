@@ -27,6 +27,8 @@ namespace Browser.Views;
 public sealed partial class PopupBrowserWindow : Window
 {
     private readonly WebView2TabHost _host;
+    private readonly PrivacyService _privacyService;
+    private readonly BrowserSettings _settings;
     private readonly DownloadManagerService _downloadManager;
     private readonly Action<string>? _openInMainTabCallback;
     private readonly Func<string, Task>? _externalProtocolCallback;
@@ -54,6 +56,8 @@ public sealed partial class PopupBrowserWindow : Window
         Func<string, Task>? externalProtocolCallback,
         Action<WebView2TabHost, CoreWebView2NewWindowRequestedEventArgs>? nestedNewWindowCallback)
     {
+        _privacyService = privacyService;
+        _settings = settings;
         _downloadManager = downloadManager;
         _openInMainTabCallback = openInMainTabCallback;
         _externalProtocolCallback = externalProtocolCallback;
@@ -184,6 +188,16 @@ public sealed partial class PopupBrowserWindow : Window
 
             var bounds = WindowPlacementHelper.ClampPopupBoundsToDisplay(x, y, physW, physH);
             appWin.MoveAndResize(bounds);
+        }
+    }
+
+    public void ApplyExternalSettingsUpdate()
+    {
+        if (_closed) return;
+        ApplyTheme(_settings.Theme);
+        if (_host.Core is { } core)
+        {
+            _privacyService.ApplyProfileAndSecuritySettings(core, _isPrivate);
         }
     }
 

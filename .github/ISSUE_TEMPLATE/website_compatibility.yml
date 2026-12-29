@@ -1,0 +1,29 @@
+name: Website Compatibility Issue
+description: Report a broken site, OAuth login failure, video playback issue, or ad-block breakage
+title: "[Web Compat]: "
+labels: ["compatibility"]
+body:
+  - type: input
+    id: site
+    attributes:
+      label: Affected Website URL or Domain
+      placeholder: e.g. https://example.com
+    validations:
+      required: true
+  - type: dropdown
+    id: adblock
+    attributes:
+      label: Does disabling Ad & Tracker Blocking via Site Shield fix it?
+      options:
+        - "Yes"
+        - "No"
+        - "Haven't checked yet"
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What broke?
+      description: Describe login/popup/download/media/rendering symptoms and your Mew + Windows versions.
+    validations:
+      required: true

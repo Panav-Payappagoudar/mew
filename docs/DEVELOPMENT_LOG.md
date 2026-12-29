@@ -130,6 +130,24 @@ Conducted a full UX, keyboard shortcut, Windows window-management, animation, an
   - **Live `--ux-audit` (`UX_EXIT=0`)**: `StartupToActivationMs = 1138 ms`, `IdleCpuPercent = 0.05%`, `SidebarToggleAvgMs = 10.62 ms`, `TabSwitchAvgMs = 10.24 ms`, `CommandPaletteOpenAvgMs = 13.39 ms`, `MenuOpenAvgMs = 51.27 ms`, `WindowResizeAvgMs = 27.52 ms`; all UX checks passed; 4 live active real-web tabs (Microsoft Learn, MDN, GitHub, Wikipedia) measured `627,404,800 B` aggregate private (`598.34 MiB`).
   - **Regression Suites**: `--stage1-stability` (`STAGE1_EXIT=0`), `--stage2-oauth-window` (`STAGE2_EXIT=0`, 14/14 checks true), `--stage3-library-session` (`STAGE3_EXIT=0`, Schema `v2`, 12/12 checks true), and `--stage4-security-privacy` (`STAGE4_EXIT=0`, `"YE2 (TLS 1.3)"`, 8/8 checks true) all passed cleanly.
 
+---
+
+## 2026-12-29 — v1.4.0 Public Browser Productization (Milestones M1–M7 Completed)
+
+- **M1 (Security, Privacy & Stability Hardening)**: Broadcast saved settings across all open `MainWindow` / `PopupBrowserWindow` instances and live WebView2 hosts (`WindowCoordinationCallbacks.BroadcastSettingsChanged`, `ApplyExternalSettingsUpdate`); added `LogSanitizer` across `RingFileLogger`, `crash.log`, `WebView2TabHost`, `DownloadManagerService`, `TabLifecycleCoordinator`, `WebView2EnvironmentService`, and `MainWindow` so queries, tokens, private targets, download filenames, and user paths are redacted; isolated Private-window site permissions (`PrivacyService._privateSessionPermissions` + `Popups` isolation) and cleared per-window state on close; locked `AreHostObjectsAllowed = false`, restricted WebMessage script to same-origin top frames, and validated `args.Source` in `IsAllowedTopLevelWebMessage`; added `StartupRecoveryPolicy` consecutive-crash recovery prompt (`Safe Mode`, `Reset Session Tabs` with WAL backup, or `Restore Session`).
+- **M2 (Platform Alignment & Public Project Infrastructure)**: Aligned `TargetPlatformMinVersion` (`10.0.19041.0`) across all projects and `app.manifest` (`1.4.0.0`); published `LICENSE`, `PRIVACY.md`, `SECURITY.md`, `THIRD_PARTY_NOTICES.md`, `CONTRIBUTING.md`, `docs/SECURITY_THREAT_MODEL.md`, `docs/USER_GUIDE.md`, `docs/TROUBLESHOOTING.md`, `.github/ISSUE_TEMPLATE/*`, and `.github/dependabot.yml`.
+- **M3 & M6 (GitHub Release Pipeline, Provenance & Signing Readiness)**: Added `.github/workflows/ci.yml` (`Release x64` build, `Browser.Tests`, NuGet CVE scan); upgraded `.github/workflows/release.yml` to support stable vs prerelease (`v*-*`) channels, `SHA256SUMS.txt`, `update-manifest.json`, `sbom-dotnet.json`, `actions/attest-build-provenance@v2`, and optional secret-gated Authenticode signing (`docs/RELEASE_AND_SIGNING.md`).
+- **M4 (Secure In-App Updater)**: Implemented `UpdateManifestParser`, `AuthenticodeVerifier` (`wintrust.dll` `WinVerifyTrust`), resumable HTTPS asset download with SHA-256 checksum verification + signature checks + fail-closed tamper rejection + pre-update SQLite backup (`BackupDatabaseBeforeUpdate`) + inline consent UI inside `SettingsDialog`.
+- **M5 (Everyday Completeness & Installer Ergonomics)**: Added SQLite `v3` `site_zoom` migration + `SiteZoomStore` per-origin zoom memory; added non-destructive `ChromiumProfileImporter` (Microsoft Edge / Google Chrome bookmarks JSON + locked-safe History SQLite copy) wired in `LibraryDialog`; added `MainWindow` file/link drag-and-drop; added interactive uninstaller keep-profile choice in `MewBrowser.iss` and `MewBrowser-Standalone.iss`.
+- **M7 (`v1.4.0` Verification & Packaging)**:
+  - **Build (`Release | x64`)**: `0 Warning(s), 0 Error(s)`.
+  - **Unit Tests (`Browser.Tests`)**: **68/68 passed** (`0` failed, `0` skipped, `845 ms`).
+  - **Dependencies**: `0` vulnerable NuGet packages (`dotnet list package --vulnerable --include-transitive`).
+  - **Live Harnesses (All Exited `0`)**: `--m1-security` (`8/8` true), `--stage1-stability`, `--stage2-oauth-window` (`14/14` true), `--stage3-library-session` (Schema `v3`, `12/12` true), `--stage4-security-privacy` (`8/8` true), `--stage6-polish` (`7/7` true), `--ux-audit` (`StartupToActivationMs = 1223 ms`, `IdleCpuPercent = 0.14%`).
+  - **Packaged `v1.4.0` Artifacts**: `MewBrowserSetup-Standalone-win-x64.exe` (`44.66 MB`), `MewBrowserSetup-win-x64.exe` (`8.65 MB`), `MewBrowser-win-x64.msix` (`11.36 MB`), plus `SHA256SUMS.txt`, `update-manifest.json`, and `sbom-dotnet.json`.
+  - **QA Boundaries**: Remaining manual, physical-hardware (`125%–200%` DPI, multi-monitor, ARM64), external-cert signing, and signed-in account checks are documented explicitly in [QA_MATRIX.md](QA_MATRIX.md).
+
+
 
 
 

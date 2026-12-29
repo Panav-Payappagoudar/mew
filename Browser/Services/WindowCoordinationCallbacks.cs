@@ -11,4 +11,6 @@ public sealed record WindowCoordinationCallbacks(
     Func<Guid, bool, IReadOnlyList<WindowTargetInfo>> GetTransferTargets,
     Func<Guid, Guid, Guid?, Task> MoveTabToWindowAsync,
     Func<Guid, bool, string, IReadOnlyList<OmniboxSuggestion>> SearchOtherWindowTabs,
-    Action<Guid, Guid> FocusTabInWindow);
+    Action<Guid, Guid> FocusTabInWindow,
+    Action? BroadcastSettingsChanged = null,
+    Func<string, string?>? BackupDatabaseBeforeUpdate = null);

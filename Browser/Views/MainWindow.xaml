@@ -11,7 +11,7 @@
     mc:Ignorable="d"
     Title="Mew">
 
-    <Grid x:Name="RootGrid" Background="{ThemeResource ShellBackgroundBrush}" PreviewKeyDown="RootGrid_PreviewKeyDown">
+    <Grid x:Name="RootGrid" Background="{ThemeResource ShellBackgroundBrush}" PreviewKeyDown="RootGrid_PreviewKeyDown" AllowDrop="True" DragOver="RootGrid_DragOver" Drop="RootGrid_Drop">
         <Grid.RowDefinitions>
             <RowDefinition x:Name="TitleBarRow" Height="46" />
             <RowDefinition Height="1" />

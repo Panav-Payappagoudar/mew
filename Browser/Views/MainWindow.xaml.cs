@@ -47,6 +47,7 @@ public sealed partial class MainWindow : Window
     private readonly SettingsStore _settingsStore;
     private readonly HistoryStore _historyStore;
     private readonly BookmarkStore _bookmarkStore;
+    private readonly SiteZoomStore? _siteZoomStore;
     private readonly FilterEngine _filterEngine;
     private readonly FilterListUpdater _filterUpdater;
     private readonly AdBlockStore _adBlockStore;
@@ -65,6 +66,7 @@ public sealed partial class MainWindow : Window
     private const int MaxOpenChildPopups = 6;
 
     private readonly Dictionary<Guid, WebView2TabHost> _tabHosts = new();
+    private readonly Dictionary<Guid, string> _lastAppliedZoomOrigins = new();
     private readonly List<PopupBrowserWindow> _childPopups = [];
     private readonly HashSet<string> _privateSessionAllowedPopupOrigins = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _dialogGate = new(1, 1);
@@ -119,7 +121,8 @@ public sealed partial class MainWindow : Window
         Func<int> openWindowCountProvider,
         bool persistWindowPlacement,
         int initialWindowIndex,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        SiteZoomStore? siteZoomStore = null)
     {
         _sessionContext = sessionContext;
         ViewModel = viewModel;
@@ -130,6 +133,7 @@ public sealed partial class MainWindow : Window
         _settingsStore = settingsStore;
         _historyStore = historyStore;
         _bookmarkStore = bookmarkStore;
+        _siteZoomStore = siteZoomStore;
         _filterEngine = filterEngine;
         _filterUpdater = filterUpdater;
         _adBlockStore = adBlockStore;
@@ -201,6 +205,13 @@ public sealed partial class MainWindow : Window
 
         var tcs = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var host = GetOrCreateTabHost(tab);
+        double desiredZoom = ResolveDesiredZoomForUrl(url, tab.IsPrivate || _sessionContext.IsPrivateWindow);
+        host.ApplyOriginZoomBeforeNavigation(desiredZoom);
+        tab.ZoomFactor = host.ZoomFactor;
+        if (SecurityNavigationPolicy.NormalizeOrigin(url) is { } startOrigin)
+        {
+            _lastAppliedZoomOrigins[tab.Id] = startOrigin;
+        }
         tab.LifecycleState = TabLifecycleState.Active;
         ApplySplitLayout();
 
@@ -388,6 +399,20 @@ public sealed partial class MainWindow : Window
             if (_tabHosts.TryGetValue(id, out var h))
             {
                 await h.SetZoomFactorAsync(factor);
+                var tab = ViewModel.TabManager.Tabs.FirstOrDefault(t => t.Id == id);
+                if (tab is not null && !tab.IsPrivate && !_sessionContext.IsPrivateWindow &&
+                    SecurityNavigationPolicy.NormalizeOrigin(tab.Url) is { } origin)
+                {
+                    _lastAppliedZoomOrigins[tab.Id] = origin;
+                    if (Math.Abs(factor - _settings.DefaultZoomFactor) < 0.01)
+                    {
+                        _siteZoomStore?.ClearZoom(origin);
+                    }
+                    else
+                    {
+                        _siteZoomStore?.SetZoom(origin, factor);
+                    }
+                }
             }
         };
         ViewModel.FullScreenToggleRequested += SetWindowFullScreen;
@@ -1030,8 +1055,13 @@ public sealed partial class MainWindow : Window
         }
 
         var host = GetOrCreateTabHost(tab);
-        host.InitializeDefaultZoomFactor(_settings.DefaultZoomFactor);
+        double desiredZoom = ResolveDesiredZoomForUrl(url, tab.IsPrivate || _sessionContext.IsPrivateWindow);
+        host.ApplyOriginZoomBeforeNavigation(desiredZoom);
         tab.ZoomFactor = host.ZoomFactor;
+        if (SecurityNavigationPolicy.NormalizeOrigin(url) is { } navOrigin)
+        {
+            _lastAppliedZoomOrigins[tab.Id] = navOrigin;
+        }
         var restoreScroll = tab.LifecycleState == TabLifecycleState.Discarded ? tab.SavedScrollY : 0;
         tab.LifecycleState = TabLifecycleState.Active;
         ApplySplitLayout();
@@ -1155,7 +1185,8 @@ public sealed partial class MainWindow : Window
         bool effectiveLight = RootGrid.RequestedTheme == ElementTheme.Light ||
                               (RootGrid.RequestedTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
         host.SetThemeBackground(effectiveLight);
-        var initialZoom = Math.Abs(tab.ZoomFactor - 1.0) > 0.01 ? tab.ZoomFactor : _settings.DefaultZoomFactor;
+        var defaultForTab = ResolveDesiredZoomForUrl(tab.Url, isPriv);
+        var initialZoom = Math.Abs(tab.ZoomFactor - 1.0) > 0.01 ? tab.ZoomFactor : defaultForTab;
         host.InitializeDefaultZoomFactor(initialZoom);
         tab.ZoomFactor = host.ZoomFactor;
         control.Visibility = Visibility.Collapsed;
@@ -1177,17 +1208,27 @@ public sealed partial class MainWindow : Window
 
         var openerOrigin = PopupPolicy.TryExtractOrigin(openerHost.CurrentUrl)
             ?? PopupPolicy.TryExtractOrigin(openerTab.Url);
-        string? savedDecision = openerOrigin is null
-            ? null
-            : (_sessionContext.IsPrivateWindow && _privateSessionAllowedPopupOrigins.Contains(openerOrigin)
-                ? "Allow"
-                : _permissionStore.GetDecision(openerOrigin, PopupPolicy.PermissionKind));
+        string? savedDecision;
+        if (openerOrigin is null)
+        {
+            savedDecision = null;
+        }
+        else if (_sessionContext.IsPrivateWindow)
+        {
+            savedDecision = _privateSessionAllowedPopupOrigins.Contains(openerOrigin) ? "Allow" : null;
+        }
+        else
+        {
+            savedDecision = _permissionStore.GetDecision(openerOrigin, PopupPolicy.PermissionKind);
+        }
 
         bool hasPopupFeatures = args.WindowFeatures is { } wf &&
             (wf.HasSize || wf.HasPosition || !wf.ShouldDisplayToolbar || !wf.ShouldDisplayMenuBar);
 
-        _logger.LogInformation("Stage2Trace NewWindow: Uri={Uri}, UserInit={UserInit}, ChildCount={ChildCount}",
-            args.Uri, args.IsUserInitiated, _childPopups.Count);
+        _logger.LogDebug("NewWindow requested: Target={Target}, UserInit={UserInit}, ChildCount={ChildCount}",
+            LogSanitizer.SanitizeUrlForLog(args.Uri, _sessionContext.IsPrivateWindow || openerTab.IsPrivate),
+            args.IsUserInitiated,
+            _childPopups.Count);
 
         var disposition = PopupPolicy.Evaluate(args.IsUserInitiated, hasPopupFeatures, savedDecision);
         if (disposition == PopupDisposition.OpenPopupWindow && _childPopups.Count >= MaxOpenChildPopups)
@@ -1204,7 +1245,9 @@ public sealed partial class MainWindow : Window
             var hostDisplay = openerOrigin ?? "this site";
             ViewModel.BlockedPopupMessage = $"Blocked pop-up from {hostDisplay} ({args.Uri}).";
             ViewModel.IsPopupBlockedBannerOpen = true;
-            _logger.LogInformation("Blocked unsolicited popup to {Uri} from {Origin}", args.Uri, hostDisplay);
+            _logger.LogInformation("Blocked unsolicited popup to {Target} from {Origin}",
+                LogSanitizer.SanitizeUrlForLog(args.Uri, _sessionContext.IsPrivateWindow || openerTab.IsPrivate),
+                openerOrigin is null ? "[unknown-origin]" : LogSanitizer.SanitizeUrlForLog(openerOrigin, _sessionContext.IsPrivateWindow || openerTab.IsPrivate));
             return;
         }
 
@@ -1300,7 +1343,8 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Failed completing NewWindowRequested for {Uri}", args.Uri);
+            _logger.LogError(ex, "Failed completing NewWindowRequested for {Target}",
+                LogSanitizer.SanitizeUrlForLog(args.Uri, _sessionContext.IsPrivateWindow || openerTab.IsPrivate));
             args.Handled = true;
         }
         finally
@@ -1389,6 +1433,19 @@ public sealed partial class MainWindow : Window
         tab.IsMuted = host.IsMuted;
         tab.ZoomFactor = host.ZoomFactor;
 
+        if (SecurityNavigationPolicy.NormalizeOrigin(tab.Url) is { } curOrigin &&
+            (!_lastAppliedZoomOrigins.TryGetValue(tab.Id, out var prevZoomOrigin) ||
+             !string.Equals(prevZoomOrigin, curOrigin, StringComparison.OrdinalIgnoreCase)))
+        {
+            _lastAppliedZoomOrigins[tab.Id] = curOrigin;
+            double originZoom = ResolveDesiredZoomForUrl(tab.Url, tab.IsPrivate || _sessionContext.IsPrivateWindow);
+            if (Math.Abs(host.ZoomFactor - originZoom) > 0.01)
+            {
+                _ = host.SetZoomFactorAsync(originZoom);
+                tab.ZoomFactor = originZoom;
+            }
+        }
+
         if (wasLoading && !host.IsLoading && !tab.IsPrivate && !_sessionContext.IsPrivateWindow && string.IsNullOrEmpty(tab.LastErrorText))
         {
             try
@@ -1397,7 +1454,8 @@ public sealed partial class MainWindow : Window
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed persisting history visit for {Url}", tab.Url);
+                _logger.LogWarning(ex, "Failed persisting history visit for {Target}",
+                    LogSanitizer.SanitizeUrlForLog(tab.Url, tab.IsPrivate || _sessionContext.IsPrivateWindow));
             }
             _sessionContext.SessionPersistence?.ScheduleSave();
         }
@@ -1868,6 +1926,12 @@ public sealed partial class MainWindow : Window
         }
         _childPopups.Clear();
 
+        if (_sessionContext.IsPrivateWindow)
+        {
+            _privacyService.ClearPrivatePermissions($"Private_{_sessionContext.WindowId:N}");
+            _privateSessionAllowedPopupOrigins.Clear();
+        }
+
         foreach (var host in _tabHosts.Values)
         {
             host.Dispose();
@@ -2007,6 +2071,72 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private double ResolveDesiredZoomForUrl(string? url, bool isPrivate)
+    {
+        if (!isPrivate && _siteZoomStore?.GetZoom(url) is { } storedZoom)
+        {
+            return storedZoom;
+        }
+        return _settings.DefaultZoomFactor;
+    }
+
+    private void RootGrid_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems) ||
+            e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.WebLink))
+        {
+            e.AcceptedOperation = Windows.ApplicationModel.DataTransfer.DataPackageOperation.Copy;
+        }
+    }
+
+    private async void RootGrid_Drop(object sender, DragEventArgs e)
+    {
+        if (_isClosed) return;
+        try
+        {
+            if (e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.StorageItems))
+            {
+                var items = await e.DataView.GetStorageItemsAsync();
+                foreach (var item in items)
+                {
+                    if (item is Windows.Storage.StorageFile file)
+                    {
+                        var ext = Path.GetExtension(file.Path).ToLowerInvariant();
+                        if (ext is ".html" or ".htm" or ".pdf" or ".svg" or ".txt" or ".png" or ".jpg" or ".jpeg" or ".webp" or ".xml" or ".json")
+                        {
+                            var fileUri = new Uri(file.Path).AbsoluteUri;
+                            var created = ViewModel.TabManager.CreateTab(
+                                url: fileUri,
+                                title: file.Name,
+                                activate: true,
+                                isPrivate: _sessionContext.IsPrivateWindow);
+                            await NavigateTabAsync(created.Id, fileUri);
+                        }
+                    }
+                }
+                return;
+            }
+
+            if (e.DataView.Contains(Windows.ApplicationModel.DataTransfer.StandardDataFormats.WebLink))
+            {
+                var link = await e.DataView.GetWebLinkAsync();
+                if (link.Scheme is "http" or "https")
+                {
+                    var created = ViewModel.TabManager.CreateTab(
+                        url: link.AbsoluteUri,
+                        title: link.Host,
+                        activate: true,
+                        isPrivate: _sessionContext.IsPrivateWindow);
+                    await NavigateTabAsync(created.Id, link.AbsoluteUri);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Drop open failed");
+        }
+    }
+
     private async Task ShowLibraryDialogAsync(string section)
     {
         var dialog = new LibraryDialog(
@@ -2062,17 +2192,60 @@ public sealed partial class MainWindow : Window
         ViewModel.RefreshQuickPins();
     }
 
+    public void ApplyExternalSettingsUpdate()
+    {
+        if (_isClosed) return;
+        ApplyTheme(_settings.Theme);
+        ViewModel.ShowBookmarksBar = _settings.ShowBookmarksBar;
+        if (ViewModel.ShowBookmarksBar) ViewModel.RefreshBookmarksBar();
+        _lifecycleCoordinator.SyncTimerState();
+        ViewModel.RefreshShortcutHints();
+        var focusedTab = ViewModel.FocusedTargetTab;
+        var focusedHost = focusedTab is not null && _tabHosts.TryGetValue(focusedTab.Id, out var fh) ? fh : null;
+        ViewModel.RefreshSiteShieldState(focusedTab, focusedHost);
+        foreach (var popup in _childPopups.ToList())
+        {
+            popup.ApplyExternalSettingsUpdate();
+        }
+    }
+
+    public async Task<string> ShowSafeModeRecoveryPromptAsync(int crashStreak)
+    {
+        if (_isClosed || Content?.XamlRoot is null) return "normal";
+
+        var dialog = new ContentDialog
+        {
+            Title = "Mew Startup Recovery",
+            Content = $"Mew closed unexpectedly during startup {crashStreak} times in a row.\n\nChoose how to proceed without losing your bookmarks or history:",
+            PrimaryButtonText = "Safe Mode (Start Clean)",
+            SecondaryButtonText = "Reset Session Tabs",
+            CloseButtonText = "Restore Session",
+            DefaultButton = ContentDialogButton.Primary
+        };
+
+        var result = await ShowModalDialogAsync(dialog);
+        return result switch
+        {
+            ContentDialogResult.Primary => "safe",
+            ContentDialogResult.Secondary => "reset-session",
+            _ => "normal"
+        };
+    }
+
     private async Task ShowSettingsDialogAsync()
     {
-        var dialog = new SettingsDialog(_settings);
+        var dialog = new SettingsDialog(_settings, _sessionContext.Coordinator?.BackupDatabaseBeforeUpdate);
         if (await ShowModalDialogAsync(dialog) == ContentDialogResult.Primary)
         {
             await _settingsStore.SaveAsync(_settings);
-            ApplyTheme(_settings.Theme);
-            ViewModel.ShowBookmarksBar = _settings.ShowBookmarksBar;
-            if (ViewModel.ShowBookmarksBar) ViewModel.RefreshBookmarksBar();
-            _lifecycleCoordinator.SyncTimerState();
-            ViewModel.RefreshShortcutHints();
+            if (_sessionContext.Coordinator?.BroadcastSettingsChanged is { } broadcast)
+            {
+                broadcast();
+            }
+            else
+            {
+                ApplyExternalSettingsUpdate();
+            }
         }
     }
 

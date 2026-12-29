@@ -130,14 +130,14 @@ public sealed class TabLifecycleCoordinator : IDisposable
                         {
                             tab.LifecycleState = TabLifecycleState.Suspended;
                             await ApplyEcoQoSForUrlAsync(host, tab.Url, enable: true);
-                            _logger.LogInformation("Auto-suspended tab {Title} ({Reason})", tab.Title, rec.Reason);
+                            _logger.LogInformation("Auto-suspended tab {TabId} ({Reason})", tab.Id, rec.Reason);
                             changed = true;
                         }
                         break;
 
                     case LifecycleActionKind.DiscardAndRelease:
                         await DiscardTabAsync(tab, host);
-                        _logger.LogInformation("Auto-discarded tab {Title} ({Reason})", tab.Title, rec.Reason);
+                        _logger.LogInformation("Auto-discarded tab {TabId} ({Reason})", tab.Id, rec.Reason);
                         changed = true;
                         break;
                 }

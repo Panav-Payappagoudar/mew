@@ -61,4 +61,23 @@ public static class SecurityNavigationPolicy
 
         return $"{uri.Scheme}://{uri.Authority}";
     }
+
+    public static bool IsAllowedTopLevelWebMessage(
+        string? topLevelUrl,
+        string? messageSourceUrl,
+        string? payload)
+    {
+        if (payload is not ("mew:dirty:1" or "mew:dirty:0" or "mew:edit:1" or "mew:edit:0"))
+        {
+            return false;
+        }
+
+        var topOrigin = NormalizeOrigin(topLevelUrl);
+        var msgOrigin = NormalizeOrigin(messageSourceUrl);
+        return topOrigin is not null &&
+               msgOrigin is not null &&
+               string.Equals(topOrigin, msgOrigin, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool ShouldReadPersistedSitePermission(bool isPrivateWindow) => !isPrivateWindow;
 }

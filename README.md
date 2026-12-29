@@ -1,112 +1,102 @@
-# Mew Browser
+# Mew Browser (`v1.4.0`)
 
 A lightweight, native Windows web browser built with C#, .NET 10, WinUI 3, Microsoft Edge WebView2, and SQLite.
 
-Inspired by the restrained minimalism and resource discipline of Search Browser on macOS, Mew pairs an uncluttered vertical-tab Windows shell with lazy WebView2 instantiation, automatic background suspension + EcoQoS power throttling, memory-aware tab reclamation, built-in tracker blocking, Split View, Spaces, Command Palette, and distraction-free Reader Mode.
+Inspired by the restrained minimalism and resource discipline of Search Browser on macOS, Mew pairs an uncluttered vertical-tab Windows shell with lazy WebView2 instantiation, automatic background suspension + EcoQoS power throttling, memory-aware tab reclamation, tracker blocking, Split View, Spaces, Command Palette, and distraction-free Reader Mode.
 
-## Features
+---
 
-- **Native WinUI 3 Shell**: Custom borderless Windows 11 title bar (`TitleBarHeightOption.Tall`, `ExtendsContentIntoTitleBar`, DPI-scaled passthrough regions), multi-monitor window placement persistence & off-screen recovery, DPI-scaled minimum dimensions, Deep Charcoal Dark theme (default) and Light / System theme support (`Ctrl+,`), and Chromium/Edge-standard keyboard shortcuts via `ShortcutRegistry`.
-- **Command Palette (`Ctrl+Shift+P`, configurable)**: Instant modal launcher to jump across open tabs and Spaces, search bookmarks and history, or run browser actions without conflicting with `Ctrl+K` address bar search.
-- **Collapsible Vertical Tabs & Tab Groups**: Compact favicon-only (`54px`) and expanded (`238px`) sidebar modes (`Ctrl+B`), collapsible Tab Group headers (click to collapse/expand, right-click to rename/ungroup/close), drag-and-drop reordering, pinning, duplication, disk-cached PNG favicons for unloaded tabs, inline download progress indicator, and `Ctrl+Shift+T` closed-tab restoration.
-- **Resource-Aware Lifecycle**:
-  - Blank New Tab renders in native XAML with **Quick Pins** from bookmarks & top history (zero WebView2 processes on idle launch).
-  - Restored session tabs remain `Unloaded` until selected.
-  - Background tabs transition to `MemoryUsageTargetLevel.Low`, suspend via `CoreWebView2.TrySuspendAsync()`, and enable Windows EcoQoS (`ProcessPowerThrottling`) on non-shared suspended renderer processes.
-  - Excess inactive background tabs are saved (URL, title, scroll Y) and disposed (`Discarded`) while protecting active, split-view, audio-playing, and form-dirty tabs.
-  - Live **Performance & Memory Inspector** attributing each WebView2 Renderer process back to its open tabs (`AssociatedFrameInfos`).
-- **Productivity**:
-  - Two-pane **Split View** (horizontal & vertical layouts, clear active-pane focus indicator, pointer-dragged adjustable divider, `Ctrl+\`).
-  - **Spaces** (isolated workspaces per task with independent tabs, pinned tabs, and session state).
-  - **Reader Mode** (`Ctrl+Alt+R`) with structured article extraction, sanitized HTML rendering, adjustable font size, and light/dark reader backgrounds.
-  - **Omnibox Suggestions** combining open tabs, bookmarks, history, and configurable search engines (Google default, DuckDuckGo, Bing, Brave, Startpage, Kagi, Custom) with automatic HTTPS upgrade.
-  - **Bookmarks** (`Ctrl+D` / `Ctrl+Shift+O`), **History** (`Ctrl+H`), **Downloads** (`Ctrl+J`), **Find in Page** (`Ctrl+F` via `CoreWebView2.Find`), **Check for Updates** in Settings, and **Crash Recovery**.
-- **Privacy & Blocking**:
-  - Network-layer **Ad & Tracker Blocking** via targeted `WebResourceRequested` interception supporting `$domain=` include/exclude scopes, `$third-party`, resource modifiers, and per-site safe cosmetic CSS element hiding (`##` / `domain##`).
-  - **Inline Site Shield Flyout** in the address bar showing TLS status, blocked request count, saved site permissions, and 1-click allowlist toggle.
-  - **Private Windows** (`Ctrl+Shift+N`) using `CoreWebView2ControllerOptions.IsInPrivateModeEnabled = true`, isolated in-memory tab/space state, and profile cleanup on close.
-  - Tracking Prevention (`None` / `Basic` / `Balanced` / `Strict`), Cookie inspection/deletion, persisted Website Permissions (`PermissionRequested`), and Clear Browsing Data (`Ctrl+Shift+Delete`).
-- **Windows Integration**: Per-user (`HKCU`) Default Browser registration for `http`, `https`, `.html`, and `.htm` plus direct CLI URL/file opening on launch.
+## Download & Install (`v1.4.0`)
 
-## Prerequisites
+1. Go to the [Latest GitHub Release](https://github.com/Panav-Payappagoudar/mew/releases/latest).
+2. **Recommended for most Windows users**: Download **`MewBrowserSetup-Standalone-win-x64.exe`** (`44.66 MB`).
+   - Zero extra runtime prerequisites (bundles .NET 10 + Windows App Runtime; uses built-in Windows Edge WebView2 Runtime).
+3. **Power-user / Minimal alternative**: `MewBrowserSetup-win-x64.exe` (`8.65 MB`, requires `.NET 10 Desktop Runtime` + `Windows App Runtime 2.7.2` + `WebView2`).
+   - *(Technical preview only)* `MewBrowser-win-x64.msix` (`11.36 MB`) requires Windows Developer Mode or local cert trust until CI Authenticode signing is provisioned ([Release & Signing Guide](docs/RELEASE_AND_SIGNING.md)).
+4. **Verify Integrity**: Compare downloads against `SHA256SUMS.txt` on the release page:
+   ```powershell
+   Get-FileHash .\MewBrowserSetup-Standalone-win-x64.exe -Algorithm SHA256
+   ```
+5. **Update**: Inside Mew, open **Settings (`Ctrl+,`) → Check for Updates** to download updates over HTTPS with `update-manifest.json` SHA-256 verification, signature checking, and automatic `mew.db` profile backup before installation.
+6. **Uninstall**: Use **Windows Settings → Apps → Installed apps → Mew Browser → Uninstall**. Interactive uninstall preserves `%LOCALAPPDATA%\MewBrowser` by default and prompts before removing bookmarks/history.
 
-- Windows 10 (build 19041+) or Windows 11 (x64)
-- [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) (verified with `10.0.405`)
-- Microsoft Edge WebView2 Runtime (verified with `159.0.4402.78`)
-- Windows App Runtime 2.x (`2.7.2` or compatible, included/bootstrapped via `Microsoft.WindowsAppSDK.Runtime`)
-- Optional for packaging: [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`ISCC.exe`) and Windows 10 SDK (`makeappx.exe`)
+> **SmartScreen Notice**: Current community releases (`v1.4.0`) are SHA-256 verified and built via GitHub Artifact Attestations, but not yet Authenticode-signed. See [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) and [RELEASE_AND_SIGNING.md](docs/RELEASE_AND_SIGNING.md).
 
-## Build, Test, and Run
+---
+
+## Supported Platform Policy
+
+| Requirement | Policy (`v1.4.x`) |
+|---|---|
+| **Operating System** | Windows 10 version 2004 (Build `19041+`) or Windows 11 |
+| **Architecture** | `x64` (`win-x64`). Native `ARM64` installers are not yet published. |
+| **Browser Engine** | Microsoft Edge WebView2 Evergreen Runtime (built into Windows 11; free Microsoft download on Windows 10) |
+| **Release Channels** | Stable (`vX.Y.Z`) and Preview prereleases (`vX.Y.Z-preview.N`) on GitHub Releases |
+
+---
+
+## Key Features
+
+- **Native WinUI 3 Shell**: Borderless Windows 11 title bar with DPI-scaled passthrough regions, multi-monitor window placement & off-screen recovery, Dark (default), Light, and System themes (`Ctrl+,`), file/URL drag-and-drop onto the window, and familiar Chromium shortcuts (`ShortcutRegistry`).
+- **Command Palette (`Ctrl+Shift+P`, configurable)** & **Omnibox Scopes**: Search open tabs across windows (`@tabs`), bookmarks (`@bookmarks`), history (`@history`), and Spaces without conflicting with `Ctrl+K` web search.
+- **Collapsible Vertical Tabs & Groups (`Ctrl+B`)**: Compact (`54px`) and expanded (`238px`) sidebar modes, collapsible Tab Groups, drag-and-drop reordering, pinning, mute badges, disk-cached PNG favicons, and persistent `Ctrl+Shift+T` closed-tab recovery across restarts.
+- **Resource-Aware Lifecycle**: Native XAML Blank New Tab + Quick Pins (`0` WebView2 processes on idle start), `Unloaded` restored background tabs, `Low` memory mode + `TrySuspendAsync()` + Windows EcoQoS (`ProcessPowerThrottling`), automatic inactive discard with scroll-Y restoration protecting active/split/audio/form-dirty tabs, and a live Memory Inspector.
+- **Productivity**: Horizontal/vertical **Split View (`Ctrl+\`)**, isolated **Spaces**, distraction-free **Reader Mode (`Ctrl+Alt+R`)**, **Bookmarks Bar (`Ctrl+Shift+B`)** + Netscape HTML import/export + **Chrome/Edge read-only Bookmark & History importer**, date-grouped **History (`Ctrl+H`)**, **Downloads (`Ctrl+J`)** with Pause/Resume/Retry & executable confirmation, **Per-Site Zoom (`site_zoom`)**, **Find (`Ctrl+F`)**, **Print (`Ctrl+P`)**, **Save Page As (`Ctrl+S`)**, **DevTools (`F12`)**, and **View Page Source (`Ctrl+U`)**.
+- **Privacy & Security**: Targeted EasyList/cosmetic tracker blocking, **Site Shield Flyout** (TLS certificate issuer/protocol/expiry, mixed-content warnings, permissions, 1-click allowlist), Cookie Inspector & single-origin storage wipe, isolated **Private Windows (`Ctrl+Shift+N`)** with session-scoped permissions cleared on close, URL/token/private log redaction (`LogSanitizer`), cross-origin WebMessage rejection, `AreHostObjectsAllowed = false`, and Safe-Mode recovery after consecutive startup crashes.
+
+### Explicitly Unsupported / Deferred Capabilities
+- **Custom Password Vault & Cross-Device Account Sync**: Not implemented (Stage 5 password vault design preserved in [PASSWORD_SECURITY_DESIGN.md](docs/PASSWORD_SECURITY_DESIGN.md); optional WebView2 platform password autosave/autofill switches remain configurable in Settings).
+- **Chrome Web Store Extensions**: Not supported by stock Evergreen WebView2 architecture.
+- **Built-in Web Page Translation UI**: Chromium's Chromium `TranslateUI` popup is disabled (`--disable-features=TranslateUI`).
+
+---
+
+## Build, Test, and Package
 
 ```powershell
-# Restore and build solution (Debug or Release)
+# Build solution (Release x64)
 dotnet build Browser.sln -c Release -p:Platform=x64
 
-# Run unit tests
-dotnet test Tests\Browser.Tests\Browser.Tests.csproj -c Release -p:Platform=x64
+# Run all 68 unit tests
+dotnet test Tests\Browser.Tests\Browser.Tests.csproj -c Release -p:Platform=x64 --no-build
 
-# Publish framework-dependent Win64 binary
-dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained false -p:Platform=x64 -o artifacts\publish\win-x64
-
-# Build Lightweight Windows Installer (8.65 MB -> artifacts\installer\MewBrowserSetup-win-x64.exe; requires .NET 10 + Windows App Runtime 2.7.2)
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\MewBrowser.iss
-
-# Build Zero-Prerequisite Standalone Installer (44.64 MB -> Recommended for most PCs; bundles .NET 10 + Windows App Runtime)
+# Publish framework-dependent (Lightweight) & Standalone payloads
+dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained false -p:Platform=x64 -p:WindowsAppSDKSelfContained=false -o artifacts\publish\win-x64
 dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o artifacts\publish\standalone-win-x64
-& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\MewBrowser-Standalone.iss
 
-# Build MSIX package (11.33 MB -> artifacts\installer\MewBrowser-win-x64.msix)
+# Build Windows installers & MSIX
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\MewBrowser.iss
+& "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe" installer\MewBrowser-Standalone.iss
 .\installer\Build-Msix.ps1
 ```
 
-## Development Roadmap
-
-| Stage | Scope | Status |
-|---|---|---|
-| Stage 1 | Architecture validation, SQLite migrations & crash/leak stability | Completed |
-| Stage 2 | OAuth popups, `window.opener`, multi-window auth, cross-window tabs | Completed |
-| Stage 3 | Session restore, closed tabs across restarts, bookmarks, history, downloads | Completed |
-| Stage 4 | TLS certificate inspection, site permissions, cookies, private isolation | Completed |
-| Stage 5 | Password Manager & Credential Vault ([Security Design](docs/PASSWORD_SECURITY_DESIGN.md)) | **Deferred** |
-| Stage 6 | Daily-driver polish: Chromium UX/shortcuts, DevTools, multi-window sessions & regression | Completed |
-
-## GitHub Releases
-
-Pushing a version tag (e.g., `git tag v1.3.0 && git push origin v1.3.0`) or triggering the `Release Mew Browser` GitHub Actions workflow builds and attaches `MewBrowserSetup-Standalone-win-x64.exe` (recommended), `MewBrowserSetup-win-x64.exe`, and `MewBrowser-win-x64.msix` directly to GitHub Releases.
+---
 
 ## Keyboard Shortcuts
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+T` / `Ctrl+W` | New Tab / Close Active Tab |
-| `Ctrl+Shift+T` / `Ctrl+Shift+D` | Reopen Closed Tab / Duplicate Tab |
-| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / Previous Tab |
-| `Ctrl+1..8` / `Ctrl+9` | Jump to Tab 1–8 / Last Tab |
-| `Ctrl+L` / `Alt+D` | Focus Address Bar |
-| `Ctrl+K` / `Ctrl+E` | Focus Address Bar Search (`? `) |
-| `Ctrl+Shift+P` *(configurable)* | Open Command Palette |
-| `Ctrl+N` / `Ctrl+Shift+N` / `Ctrl+Shift+W` | New Window / New Private Window / Close Window |
-| `Ctrl+R` / `F5` · `Ctrl+Shift+R` / `Ctrl+F5` | Reload / Hard Reload |
+| `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | New Tab / Close Tab / Reopen Closed Tab |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` / `Ctrl+1..9` | Next / Previous / Jump to Tab |
+| `Ctrl+L` (`Alt+D`) / `Ctrl+K` (`Ctrl+E`) | Focus Address Bar / Search Prefix (`? `) |
+| `Ctrl+Shift+P` *(configurable)* | Command Palette |
+| `Ctrl+N` / `Ctrl+Shift+N` / `Ctrl+Shift+W` | New Window / Private Window / Close Window |
+| `Ctrl+R` (`F5`) · `Ctrl+Shift+R` (`Ctrl+F5`) | Reload / Hard Reload |
 | `Alt+Left` / `Alt+Right` / `Alt+Home` | Back / Forward / Go Home |
 | `F12` / `Ctrl+Shift+I` · `Ctrl+U` | Developer Tools / View Page Source |
 | `Ctrl+F` (`F3` / `Shift+F3`) | Find in Page / Next / Previous |
-| `Ctrl+D` / `Ctrl+Shift+O` / `Ctrl+Shift+B` | Bookmark Page / Open Bookmarks / Toggle Bookmarks Bar |
-| `Ctrl+H` / `Ctrl+J` | History / Downloads |
+| `Ctrl+D` / `Ctrl+Shift+O` / `Ctrl+Shift+B` | Bookmark Page / Library / Bookmarks Bar |
+| `Ctrl+H` / `Ctrl+J` / `Ctrl+Shift+Delete` | History / Downloads / Privacy & Clear Data |
 | `Ctrl+P` / `Ctrl+S` / `Ctrl+O` | Print / Save Page As / Open Local File |
-| `Ctrl+Shift+Delete` | Privacy & Clear Browsing Data |
-| `Ctrl+B` | Toggle Compact / Expanded Sidebar |
-| `Ctrl+\` / `Ctrl+Alt+R` | Toggle Split View / Reader Mode |
-| `Ctrl+,` | Settings |
-| `F11` | Toggle Full Screen |
-| `Ctrl++` / `Ctrl+-` / `Ctrl+0` | Zoom In / Out / Reset |
+| `Ctrl+B` / `Ctrl+\` / `Ctrl+Alt+R` | Toggle Sidebar / Split View / Reader Mode |
+| `Ctrl+,` / `F11` / `Ctrl++` `Ctrl+-` `Ctrl+0` | Settings / Fullscreen / Zoom Controls |
 
-## Documentation
+---
 
-- [UX Overhaul Report (v1.2.0)](docs/UX_OVERHAUL_REPORT.md)
-- [UX Audit Findings (v1.2.0)](docs/UX_OVERHAUL_AUDIT.md)
-- [Hardening Audit Report (v1.1.2)](docs/HARDENING_AUDIT_REPORT.md)
-- [Architecture](docs/ARCHITECTURE.md)
-- [Development Log](docs/DEVELOPMENT_LOG.md)
-- [Performance Benchmarks](docs/BENCHMARKS.md)
-- [Testing Report](docs/TESTING_REPORT.md)
-- [Known Limitations](docs/KNOWN_LIMITATIONS.md)
+## Documentation & Governance
+
+- [User Guide](docs/USER_GUIDE.md) & [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [Privacy Policy](PRIVACY.md) · [Security Policy](SECURITY.md) · [Security Threat Model](docs/SECURITY_THREAT_MODEL.md)
+- [Release & Signing Guide](docs/RELEASE_AND_SIGNING.md) · [QA Compatibility Matrix](docs/QA_MATRIX.md) · [Known Limitations](docs/KNOWN_LIMITATIONS.md)
+- [Architecture](docs/ARCHITECTURE.md) · [Development Log](docs/DEVELOPMENT_LOG.md) · [Benchmarks](docs/BENCHMARKS.md) · [Testing Report](docs/TESTING_REPORT.md)
+- [License (MIT)](LICENSE) · [Contributing](CONTRIBUTING.md) · [Third-Party Notices](THIRD_PARTY_NOTICES.md)

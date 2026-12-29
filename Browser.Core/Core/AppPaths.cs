@@ -13,6 +13,7 @@ public sealed class AppPaths
     public string LogsDirectory { get; }
     public string DownloadsFallbackDirectory { get; }
     public string CrashLockFilePath { get; }
+    public string StartupStreakFilePath { get; }
 
     public AppPaths(string? customBaseDirectory = null)
     {
@@ -28,6 +29,7 @@ public sealed class AppPaths
         FaviconsDirectory = Path.Combine(BaseDataDirectory, "Favicons");
         LogsDirectory = Path.Combine(BaseDataDirectory, "Logs");
         CrashLockFilePath = Path.Combine(BaseDataDirectory, "running.lock");
+        StartupStreakFilePath = Path.Combine(BaseDataDirectory, "startup.streak");
         DownloadsFallbackDirectory = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             "Downloads");

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/Panav-Payappagoudar/mew/security/advisories/new
+    about: Please do not file security bugs publicly. Use GitHub Security Advisories instead.

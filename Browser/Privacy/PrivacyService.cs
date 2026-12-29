@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -33,6 +34,7 @@ public sealed class PrivacyService
     private readonly FaviconCacheService _faviconCache;
     private readonly ILogger<PrivacyService> _logger;
     private readonly SemaphoreSlim _promptLock = new(1, 1);
+    private readonly ConcurrentDictionary<(string Scope, string Origin, string Kind), string> _privateSessionPermissions = new();
 
     public PrivacyService(
         BrowserSettings settings,
@@ -91,12 +93,46 @@ public sealed class PrivacyService
         };
     }
 
+    public string? GetEffectivePermissionDecision(string origin, string kind, bool isPrivate, string? privateScopeKey = null)
+    {
+        if (SecurityNavigationPolicy.ShouldReadPersistedSitePermission(isPrivate))
+        {
+            return _permissionStore.GetDecision(origin, kind);
+        }
+
+        if (!string.IsNullOrWhiteSpace(privateScopeKey) &&
+            _privateSessionPermissions.TryGetValue((privateScopeKey, origin, kind), out var privDecision))
+        {
+            return privDecision;
+        }
+
+        return null;
+    }
+
+    public void RecordPrivatePermissionDecision(string? privateScopeKey, string origin, string kind, bool allow)
+    {
+        if (!string.IsNullOrWhiteSpace(privateScopeKey))
+        {
+            _privateSessionPermissions[(privateScopeKey, origin, kind)] = allow ? "Allow" : "Deny";
+        }
+    }
+
+    public void ClearPrivatePermissions(string? privateScopeKey)
+    {
+        if (string.IsNullOrWhiteSpace(privateScopeKey)) return;
+        foreach (var key in _privateSessionPermissions.Keys.Where(k => k.Scope == privateScopeKey).ToList())
+        {
+            _privateSessionPermissions.TryRemove(key, out _);
+        }
+    }
+
     public void HandlePermissionRequested(
         CoreWebView2 core,
         CoreWebView2PermissionRequestedEventArgs args,
         DispatcherQueue dispatcher,
         Func<XamlRoot?> xamlRootProvider,
-        bool isPrivate)
+        bool isPrivate,
+        string? privateScopeKey = null)
     {
         var origin = SecurityNavigationPolicy.NormalizeOrigin(args.Uri);
         if (origin is null)
@@ -106,7 +142,7 @@ public sealed class PrivacyService
         }
 
         var kind = args.PermissionKind.ToString();
-        var saved = _permissionStore.GetDecision(origin, kind);
+        var saved = GetEffectivePermissionDecision(origin, kind, isPrivate, privateScopeKey);
         if (saved == "Allow")
         {
             args.State = CoreWebView2PermissionState.Allow;
@@ -140,9 +176,9 @@ public sealed class PrivacyService
                 var rememberCheck = new CheckBox
                 {
                     Content = isPrivate
-                        ? "Private sessions never save permissions to disk"
+                        ? "Private sessions remember choices only until this window closes"
                         : "Remember this decision for this site",
-                    IsChecked = !isPrivate,
+                    IsChecked = true,
                     IsEnabled = !isPrivate
                 };
 
@@ -168,7 +204,11 @@ public sealed class PrivacyService
                 bool allow = res == ContentDialogResult.Primary;
                 args.State = allow ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
 
-                if (!isPrivate && rememberCheck.IsChecked == true)
+                if (isPrivate)
+                {
+                    RecordPrivatePermissionDecision(privateScopeKey, origin, kind, allow);
+                }
+                else if (rememberCheck.IsChecked == true)
                 {
                     _permissionStore.SetDecision(origin, kind, allow ? "Allow" : "Deny");
                 }

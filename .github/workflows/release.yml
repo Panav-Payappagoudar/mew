@@ -7,12 +7,18 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag name (e.g. v1.0.0)'
+        description: 'Release tag name (e.g. v1.4.0 or v1.4.0-preview.1)'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.4.0'
+      prerelease:
+        description: 'Mark GitHub release as prerelease'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
+  id-token: write
+  attestations: write
 
 jobs:
   build-and-release:
@@ -31,17 +37,54 @@ jobs:
         shell: pwsh
         run: |
           dotnet build Browser.sln -c Release -p:Platform=x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Run Automated Unit Tests
         shell: pwsh
         run: |
           dotnet test Tests\Browser.Tests\Browser.Tests.csproj -c Release -p:Platform=x64 --no-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Publish Lightweight & Standalone Binaries
         shell: pwsh
         run: |
           dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained false -p:Platform=x64 -p:WindowsAppSDKSelfContained=false -o artifacts\publish\win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           dotnet publish Browser\Browser.csproj -c Release -r win-x64 --self-contained true -p:Platform=x64 -p:WindowsAppSDKSelfContained=true -o artifacts\publish\standalone-win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Sign Published Binaries (if CI signing secret configured)
+        shell: pwsh
+        env:
+          SIGNING_CERT_PFX_BASE64: ${{ secrets.SIGNING_CERT_PFX_BASE64 }}
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+          SIGNING_TIMESTAMP_URL: ${{ secrets.SIGNING_TIMESTAMP_URL }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGNING_CERT_PFX_BASE64)) {
+            Write-Output "Authenticode signing secret not configured; skipping binary signing."
+            exit 0
+          }
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Filter "signtool.exe" -Recurse |
+            Where-Object { $_.FullName -match '\\x64\\signtool\.exe$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $signtool) { throw "signtool.exe not found" }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "mew_signing.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:SIGNING_CERT_PFX_BASE64))
+          $ts = if ([string]::IsNullOrWhiteSpace($env:SIGNING_TIMESTAMP_URL)) { "http://timestamp.digicert.com" } else { $env:SIGNING_TIMESTAMP_URL }
+          $targets = @(
+            "artifacts\publish\win-x64\MewBrowser.exe",
+            "artifacts\publish\win-x64\Browser.Core.dll",
+            "artifacts\publish\standalone-win-x64\MewBrowser.exe",
+            "artifacts\publish\standalone-win-x64\Browser.Core.dll"
+          )
+          foreach ($t in $targets) {
+            & $signtool sign /fd SHA256 /tr $ts /td SHA256 /f $pfxPath /p $env:SIGNING_CERT_PASSWORD $t
+            if ($LASTEXITCODE -ne 0) { Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue; throw "Failed signing $t" }
+          }
+          "SIGNTOOL_PATH=$signtool" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SIGN_PFX_PATH=$pfxPath" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "SIGN_TS_URL=$ts" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Ensure Inno Setup 6
         shell: pwsh
@@ -62,23 +105,133 @@ jobs:
           & "$env:ISCC_PATH" installer\MewBrowser-Standalone.iss
           if ($LASTEXITCODE -ne 0) { throw "Standalone installer build failed" }
           .\installer\Build-Msix.ps1
+          if ($LASTEXITCODE -ne 0) { throw "MSIX build failed" }
+
+      - name: Sign Installers & MSIX (if CI signing secret configured)
+        shell: pwsh
+        env:
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGN_PFX_PATH) -or -not (Test-Path $env:SIGN_PFX_PATH)) {
+            Write-Output "Skipping installer signing (no signing cert active)."
+            exit 0
+          }
+          try {
+            $pkgs = @(
+              "artifacts\installer\MewBrowserSetup-win-x64.exe",
+              "artifacts\installer\MewBrowserSetup-Standalone-win-x64.exe",
+              "artifacts\installer\MewBrowser-win-x64.msix"
+            )
+            foreach ($p in $pkgs) {
+              & "$env:SIGNTOOL_PATH" sign /fd SHA256 /tr "$env:SIGN_TS_URL" /td SHA256 /f "$env:SIGN_PFX_PATH" /p $env:SIGNING_CERT_PASSWORD $p
+              if ($LASTEXITCODE -ne 0) { throw "Failed signing $p" }
+              & "$env:SIGNTOOL_PATH" verify /pa /all $p
+              if ($LASTEXITCODE -ne 0) { throw "Signature verification failed on $p" }
+            }
+          } finally {
+            Remove-Item "$env:SIGN_PFX_PATH" -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Generate SHA256SUMS, Update Manifest & Package SBOM
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $isPre = ("${{ inputs.prerelease }}" -eq "true") -or ($tag -match '-')
+          $repo = "${{ github.repository }}"
+          $signed = -not [string]::IsNullOrWhiteSpace($env:SIGNTOOL_PATH)
+
+          $pkgSpecs = @(
+            @{ Path = "artifacts\installer\MewBrowserSetup-Standalone-win-x64.exe"; Flavor = "standalone"; Arch = "x64" },
+            @{ Path = "artifacts\installer\MewBrowserSetup-win-x64.exe"; Flavor = "lightweight"; Arch = "x64" },
+            @{ Path = "artifacts\installer\MewBrowser-win-x64.msix"; Flavor = "msix"; Arch = "x64" }
+          )
+
+          $sums = @()
+          $manifestAssets = @()
+          foreach ($spec in $pkgSpecs) {
+            $item = Get-Item $spec.Path
+            $hash = (Get-FileHash -Path $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $sums += "$hash  $($item.Name)"
+            $manifestAssets += [ordered]@{
+              name = $item.Name
+              flavor = $spec.Flavor
+              arch = $spec.Arch
+              sizeBytes = $item.Length
+              sha256 = $hash
+              signed = $signed
+              downloadUrl = "https://github.com/$repo/releases/download/$tag/$($item.Name)"
+            }
+          }
+
+          $sumsPath = "artifacts\installer\SHA256SUMS.txt"
+          Set-Content -Path $sumsPath -Value ($sums -join "`n") -Encoding UTF8
+
+          $manifest = [ordered]@{
+            tag = $tag
+            version = $tag.TrimStart('v', 'V').Split('-')[0]
+            prerelease = $isPre
+            publishedUtc = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            assets = $manifestAssets
+          }
+          $manifestPath = "artifacts\installer\update-manifest.json"
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -Path $manifestPath -Encoding UTF8
+
+          $sbomPath = "artifacts\installer\sbom-dotnet.json"
+          dotnet list Browser.sln package --include-transitive --format json | Set-Content -Path $sbomPath -Encoding UTF8
+
+          "RELEASE_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "IS_PRERELEASE=$isPre" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Attest Build Provenance (GitHub Artifact Attestations)
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            artifacts/installer/MewBrowserSetup-Standalone-win-x64.exe
+            artifacts/installer/MewBrowserSetup-win-x64.exe
+            artifacts/installer/MewBrowser-win-x64.msix
+            artifacts/installer/SHA256SUMS.txt
+            artifacts/installer/update-manifest.json
+            artifacts/installer/sbom-dotnet.json
 
       - name: Publish GitHub Release Assets
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $tag = $env:RELEASE_TAG
+          $isPre = $env:IS_PRERELEASE -eq "True"
           $files = @(
-            "artifacts\installer\MewBrowserSetup-win-x64.exe",
             "artifacts\installer\MewBrowserSetup-Standalone-win-x64.exe",
-            "artifacts\installer\MewBrowser-win-x64.msix"
+            "artifacts\installer\MewBrowserSetup-win-x64.exe",
+            "artifacts\installer\MewBrowser-win-x64.msix",
+            "artifacts\installer\SHA256SUMS.txt",
+            "artifacts\installer\update-manifest.json",
+            "artifacts\installer\sbom-dotnet.json"
           )
+
+          $channelBadge = if ($isPre) { "Preview / Early-Adopter Build" } else { "Stable Public Release" }
+          $notes = @(
+            "**Channel:** $channelBadge",
+            "Native Windows 10/11 (x64) browser built with C#, .NET 10, WinUI 3, Evergreen WebView2, and SQLite.",
+            "",
+            "### Recommended Download (Ordinary Users)",
+            "- **MewBrowserSetup-Standalone-win-x64.exe** (~44.6 MB) — Zero prerequisites (bundles .NET 10 and Windows App Runtime; requires only built-in WebView2 Runtime).",
+            "",
+            "### Alternative Packages",
+            "- **MewBrowserSetup-win-x64.exe** (~8.7 MB) — Lightweight installer (requires .NET 10 Desktop Runtime and Windows App Runtime 2.7.2).",
+            "- **MewBrowser-win-x64.msix** (~11.3 MB) — Technical/MSIX package (requires trusted publisher cert or Windows Developer Mode unless signed).",
+            "",
+            "### Integrity & Provenance",
+            "Verify downloads with ``SHA256SUMS.txt`` or use Mew's built-in updater (**Settings -> Check for Updates**), which verifies ``update-manifest.json`` SHA-256 digests and Authenticode signatures before installation. Dependency inventory is included in ``sbom-dotnet.json``."
+          ) -join "`n"
+
           $exists = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @files --clobber
           } else {
-            gh release create $tag @files `
-              --title "Mew Browser $tag" `
-              --notes "Native Windows browser built with C#, .NET 10, WinUI 3, WebView2, and SQLite.`n`n- **MewBrowserSetup-Standalone-win-x64.exe** (~44.6 MB) — **Recommended for most Windows PCs**: Zero prerequisites (bundles .NET 10 and Windows App Runtime; requires only WebView2 Runtime).`n- **MewBrowserSetup-win-x64.exe** (~8.7 MB): Lightweight installer (requires .NET 10 Desktop Runtime, Windows App Runtime 2.7.2, and WebView2 Runtime pre-installed).`n- **MewBrowser-win-x64.msix** (~11.3 MB): Unsigned MSIX package."
+            if ($isPre) {
+              gh release create $tag @files --title "Mew Browser $tag" --notes $notes --prerelease
+            } else {
+              gh release create $tag @files --title "Mew Browser $tag" --notes $notes
+            }
           }

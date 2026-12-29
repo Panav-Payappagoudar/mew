@@ -46,7 +46,7 @@ public sealed class WebView2EnvironmentService : IWebView2EnvironmentService
                 AdditionalBrowserArguments = "--disable-features=TranslateUI --autoplay-policy=user-gesture-required"
             };
 
-            _logger.LogInformation("Initializing shared CoreWebView2Environment at {Path}", _paths.WebView2UserDataDirectory);
+            _logger.LogInformation("Initializing shared CoreWebView2Environment");
             _environment = await CoreWebView2Environment.CreateWithOptionsAsync(
                 browserExecutableFolder: null,
                 userDataFolder: _paths.WebView2UserDataDirectory,

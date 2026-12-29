@@ -1,0 +1,19 @@
+name: Crash Report
+description: Report an unexpected exit, renderer freeze, or startup recovery failure
+title: "[Crash]: "
+labels: ["crash"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Mew Version & Windows Build
+      placeholder: e.g. v1.4.0 on Windows 11 24H2 x64
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: What were you doing when Mew crashed?
+      description: Attach sanitized excerpts from %LOCALAPPDATA%\MewBrowser\Logs\crash.log or mew.log if helpful (never share private credentials).
+    validations:
+      required: true

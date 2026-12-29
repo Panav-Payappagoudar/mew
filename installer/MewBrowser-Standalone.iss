@@ -1,5 +1,5 @@
 #define MyAppName "Mew Browser"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.4.0"
 #define MyAppPublisher "Mew Project"
 #define MyAppExeName "MewBrowser.exe"
 #define PublishDir "..\artifacts\publish\standalone-win-x64"
@@ -119,6 +119,23 @@ begin
     if MsgBox('Microsoft Edge WebView2 Runtime is required by Mew Browser and was not detected.'#13#10#13#10'Continue installation anyway?', mbConfirmation, MB_YESNO) = IDNO then
     begin
       Result := False;
+    end;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  UserDataDir: String;
+begin
+  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent()) then
+  begin
+    UserDataDir := ExpandConstant('{localappdata}\MewBrowser');
+    if DirExists(UserDataDir) then
+    begin
+      if MsgBox('Keep your Mew Browser bookmarks, history, spaces, and settings for future reinstalls?'#13#10#13#10'Click Yes to keep your profile data (recommended), or No to remove local Mew data from this PC.', mbConfirmation, MB_YESNO) = IDNO then
+      begin
+        DelTree(UserDataDir, True, True, True);
+      end;
     end;
   end;
 end;

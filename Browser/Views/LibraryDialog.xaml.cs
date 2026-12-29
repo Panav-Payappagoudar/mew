@@ -49,6 +49,7 @@ public sealed partial class LibraryDialog : ContentDialog
     private readonly Action? _onBookmarksChangedCallback;
     private readonly IntPtr _ownerHwnd;
     private readonly bool _isPrivateWindow;
+    private IReadOnlyList<DetectedChromiumProfile> _detectedBrowserProfiles = [];
     private string _activeSection;
     private string _selectedFolder = "All Folders";
     private bool _suppressFolderChange;
@@ -373,6 +374,75 @@ public sealed partial class LibraryDialog : ContentDialog
         StatusInfoBar.Message = removed == 0
             ? "No duplicate bookmarks found."
             : $"Removed {removed} duplicate bookmark{(removed == 1 ? "" : "s")}.";
+        StatusInfoBar.IsOpen = true;
+    }
+
+    private void BrowserImportToggleBtn_Click(object sender, RoutedEventArgs e)
+    {
+        InlineEditorPanel.Visibility = Visibility.Collapsed;
+        if (BrowserImportPanel.Visibility == Visibility.Visible)
+        {
+            BrowserImportPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        _detectedBrowserProfiles = ChromiumProfileImporter.DetectAvailableProfiles();
+        BrowserImportProfileCombo.Items.Clear();
+
+        if (_detectedBrowserProfiles.Count == 0)
+        {
+            StatusInfoBar.Severity = InfoBarSeverity.Informational;
+            StatusInfoBar.Message = "No Chrome or Microsoft Edge profiles found in %LOCALAPPDATA%.";
+            StatusInfoBar.IsOpen = true;
+            return;
+        }
+
+        foreach (var prof in _detectedBrowserProfiles)
+        {
+            BrowserImportProfileCombo.Items.Add(new ComboBoxItem
+            {
+                Content = $"{prof.BrowserName} ({prof.ProfileDirectoryName})",
+                Tag = prof.ProfilePath
+            });
+        }
+
+        BrowserImportProfileCombo.SelectedIndex = 0;
+        BrowserImportPanel.Visibility = Visibility.Visible;
+    }
+
+    private void BrowserImportCancelBtn_Click(object sender, RoutedEventArgs e)
+    {
+        BrowserImportPanel.Visibility = Visibility.Collapsed;
+    }
+
+    private void RunBrowserImportBtn_Click(object sender, RoutedEventArgs e)
+    {
+        if (BrowserImportProfileCombo.SelectedIndex < 0 ||
+            BrowserImportProfileCombo.SelectedIndex >= _detectedBrowserProfiles.Count)
+        {
+            return;
+        }
+
+        var prof = _detectedBrowserProfiles[BrowserImportProfileCombo.SelectedIndex];
+        bool doBm = ImportBrowserBookmarksCheck.IsChecked == true;
+        bool doHist = ImportBrowserHistoryCheck.IsChecked == true && !_isPrivateWindow;
+
+        var summary = ChromiumProfileImporter.ImportFromProfileDirectory(
+            prof.BrowserName,
+            prof.ProfileDirectoryName,
+            prof.ProfilePath,
+            _bookmarks,
+            _history,
+            importBookmarks: doBm,
+            importHistory: doHist);
+
+        BrowserImportPanel.Visibility = Visibility.Collapsed;
+        RefreshFolderDropdown();
+        RefreshSectionUI();
+        _onBookmarksChangedCallback?.Invoke();
+
+        StatusInfoBar.Severity = InfoBarSeverity.Success;
+        StatusInfoBar.Message = $"Imported {summary.BookmarksImported} bookmark(s) and {summary.HistoryImported} history entry/entries from {summary.BrowserName} ({summary.ProfileDirectoryName}).";
         StatusInfoBar.IsOpen = true;
     }
 

@@ -5,14 +5,18 @@ namespace Browser.Core.Storage;
 
 public static class AppDatabaseMigrations
 {
-    public const int LatestSchemaVersion = 2;
+    public const int LatestSchemaVersion = 3;
 
     public static IReadOnlyList<DatabaseMigration> All { get; } =
     [
         new DatabaseMigration(
             2,
             "Add bookmark ordering, bookmarks bar visibility, and nested bookmark folders table",
-            ApplyV2)
+            ApplyV2),
+        new DatabaseMigration(
+            3,
+            "Add per-site zoom persistence table",
+            ApplyV3)
     ];
 
     private static void ApplyV2(SqliteConnection conn, SqliteTransaction tx)
@@ -44,6 +48,21 @@ public static class AppDatabaseMigrations
             CREATE INDEX IF NOT EXISTS idx_bookmarks_folder_order ON bookmarks(folder, order_index, created_utc);
             """;
         c3.ExecuteNonQuery();
+    }
+
+    private static void ApplyV3(SqliteConnection conn, SqliteTransaction tx)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText =
+            """
+            CREATE TABLE IF NOT EXISTS site_zoom (
+                origin TEXT PRIMARY KEY,
+                zoom_factor REAL NOT NULL,
+                updated_utc TEXT NOT NULL
+            );
+            """;
+        cmd.ExecuteNonQuery();
     }
 
     private static bool ColumnExists(SqliteConnection conn, SqliteTransaction tx, string table, string column)

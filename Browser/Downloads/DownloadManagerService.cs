@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.IO;
 using Browser.Core.Core;
 using Browser.Core.Storage;
+using Browser.Core.Utilities;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Dispatching;
@@ -313,7 +314,12 @@ public sealed class DownloadManagerService
             });
         };
 
-        _logger.LogInformation("Download started: {File} -> {Path}", vm.FileName, vm.FilePath);
+        _logger.LogInformation(
+            "Download started: Id={DownloadId}, Source={Source}, Type={FileType}, Private={IsPrivate}",
+            vm.Id,
+            LogSanitizer.SanitizeUrlForLog(vm.Url, isPrivate),
+            LogSanitizer.SanitizeFileExtensionForLog(vm.FileName, isPrivate),
+            isPrivate);
     }
 
     public bool PauseDownload(DownloadItemViewModel item)
@@ -334,7 +340,7 @@ public sealed class DownloadManagerService
         catch (Exception ex)
         {
             _userPausedIds.Remove(item.Id);
-            _logger.LogDebug(ex, "PauseDownload failed for {File}", item.FileName);
+            _logger.LogDebug(ex, "PauseDownload failed for {DownloadId}", item.Id);
             return false;
         }
     }
@@ -356,7 +362,7 @@ public sealed class DownloadManagerService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "ResumeDownload failed for {File}", item.FileName);
+            _logger.LogDebug(ex, "ResumeDownload failed for {DownloadId}", item.Id);
             return false;
         }
     }
@@ -379,7 +385,7 @@ public sealed class DownloadManagerService
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "CancelDownload failed for {File}", item.FileName);
+            _logger.LogDebug(ex, "CancelDownload failed for {DownloadId}", item.Id);
         }
     }
 
@@ -415,7 +421,7 @@ public sealed class DownloadManagerService
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Invalid custom download directory {Dir}; falling back to default", candidate);
+                _logger.LogWarning(ex, "Invalid custom download directory configured; falling back to default");
             }
         }
 

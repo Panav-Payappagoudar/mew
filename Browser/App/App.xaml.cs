@@ -14,6 +14,7 @@ using Browser.Core.AdBlocking;
 using Browser.Core.Core;
 using Browser.Core.Storage;
 using Browser.Core.Tabs;
+using Browser.Core.Utilities;
 using Browser.Core.Workspaces;
 using Browser.Downloads;
 using Browser.Privacy;
@@ -60,7 +61,7 @@ public partial class App : Application
             {
                 var dir = _appPaths?.LogsDirectory ?? Path.Combine(Path.GetTempPath(), "MewCrash");
                 Directory.CreateDirectory(dir);
-                File.AppendAllText(Path.Combine(dir, "crash.log"), $"[{DateTimeOffset.Now:O}] ONLAUNCHED: {ex}\n");
+                File.AppendAllText(Path.Combine(dir, "crash.log"), $"[{DateTimeOffset.Now:O}] ONLAUNCHED: {LogSanitizer.SanitizeTextForLog(ex.ToString())}\n");
             }
             catch { }
             throw;
@@ -78,7 +79,8 @@ public partial class App : Application
         var stage3Arg = cmdArgs.FirstOrDefault(a => a.StartsWith("--stage3-library-session=", StringComparison.OrdinalIgnoreCase));
         var stage4Arg = cmdArgs.FirstOrDefault(a => a.StartsWith("--stage4-security-privacy=", StringComparison.OrdinalIgnoreCase));
         var stage6Arg = cmdArgs.FirstOrDefault(a => a.StartsWith("--stage6-polish=", StringComparison.OrdinalIgnoreCase));
-        bool isVerifyMode = verifyArg is not null || auditArg is not null || uxAuditArg is not null || stage1Arg is not null || stage2Arg is not null || stage3Arg is not null || stage4Arg is not null || stage6Arg is not null;
+        var m1Arg = cmdArgs.FirstOrDefault(a => a.StartsWith("--m1-security=", StringComparison.OrdinalIgnoreCase));
+        bool isVerifyMode = verifyArg is not null || auditArg is not null || uxAuditArg is not null || stage1Arg is not null || stage2Arg is not null || stage3Arg is not null || stage4Arg is not null || stage6Arg is not null || m1Arg is not null;
         string? launchTarget = ExtractLaunchTargetUri(cmdArgs);
 
         _isVerifyMode = isVerifyMode;
@@ -111,8 +113,16 @@ public partial class App : Application
         _serviceProvider = services.BuildServiceProvider();
 
         var db = _serviceProvider.GetRequiredService<SqliteDatabase>();
-        _wasCrashRecovered = !isVerifyMode && (File.Exists(paths.CrashLockFilePath) || db.WasDatabaseRecovered);
-        File.WriteAllText(paths.CrashLockFilePath, DateTimeOffset.UtcNow.ToString("O"));
+        StartupRecoveryAssessment recovery = default;
+        if (!isVerifyMode)
+        {
+            recovery = StartupRecoveryPolicy.AssessAndRecordStartup(paths, db.WasDatabaseRecovered);
+            _wasCrashRecovered = recovery.WasUncleanShutdown;
+        }
+        else
+        {
+            _wasCrashRecovered = false;
+        }
 
         _serviceProvider.GetRequiredService<FilterListUpdater>().InitializeFromCacheOrBuiltIn();
         _serviceProvider.GetRequiredService<DownloadManagerService>().LoadRecent();
@@ -120,10 +130,43 @@ public partial class App : Application
         _mainWindow = CreateBrowserWindow(
             isPrivateWindow: false,
             isPrimarySessionWindow: true,
-            wasCrashRecovered: _wasCrashRecovered);
+            wasCrashRecovered: _wasCrashRecovered,
+            deferSessionRestore: recovery.ShouldPromptSafeMode);
         _lastFocusedNormalWindow = _mainWindow;
 
         _mainWindow.Activate();
+        if (recovery.ShouldPromptSafeMode)
+        {
+            var choice = await _mainWindow.ShowSafeModeRecoveryPromptAsync(recovery.ConsecutiveStartupCount - 1);
+            if (choice == "safe")
+            {
+                _serviceProvider.GetRequiredService<BrowserSettings>().AdBlockingEnabled = false;
+                _mainWindow.ApplyExternalSettingsUpdate();
+            }
+            else if (choice == "reset-session")
+            {
+                StartupRecoveryPolicy.BackupAndResetSessionTabsOnly(
+                    db,
+                    paths,
+                    _serviceProvider.GetRequiredService<SessionStore>());
+            }
+            else
+            {
+                _mainWindow.SessionContext.SessionPersistence?.RestoreSession();
+            }
+        }
+
+        if (!isVerifyMode)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(6000);
+                if (!_shutdownCompleted)
+                {
+                    StartupRecoveryPolicy.MarkHealthyStartup(paths);
+                }
+            });
+        }
         _ = _mainWindow.ViewModel.Sidebar.PreloadDiskFaviconsAsync();
         _mainWindow.ViewModel.RefreshQuickPins();
 
@@ -138,7 +181,20 @@ public partial class App : Application
         logger.LogInformation("MainWindow activated in {ElapsedMs} ms (CrashRecovered={Recovered})",
             activationMs, _wasCrashRecovered);
 
-        if (stage6Arg is not null)
+        if (m1Arg is not null)
+        {
+            var outPath = m1Arg["--m1-security=".Length..].Trim('"');
+            await LiveVerificationRunner.RunM1SecuritySuiteAsync(
+                _mainWindow,
+                () => CreateBrowserWindow(isPrivateWindow: false),
+                () => CreateBrowserWindow(isPrivateWindow: true),
+                _serviceProvider.GetRequiredService<BrowserSettings>(),
+                _serviceProvider.GetRequiredService<SitePermissionStore>(),
+                paths,
+                _serviceProvider.GetRequiredService<ILogger<App>>(),
+                outPath);
+        }
+        else if (stage6Arg is not null)
         {
             var outPath = stage6Arg["--stage6-polish=".Length..].Trim('"');
             await LiveVerificationRunner.RunStage6DailyDriverSuiteAsync(
@@ -377,7 +433,8 @@ public partial class App : Application
     public MainWindow CreateBrowserWindow(
         bool isPrivateWindow,
         bool isPrimarySessionWindow = false,
-        bool wasCrashRecovered = false)
+        bool wasCrashRecovered = false,
+        bool deferSessionRestore = false)
     {
         var sp = _serviceProvider ?? throw new InvalidOperationException("DI container not initialized");
         var settings = sp.GetRequiredService<BrowserSettings>();
@@ -408,7 +465,7 @@ public partial class App : Application
                 sp.GetRequiredService<ILogger<SessionPersistenceService>>(),
                 CollectMultiWindowSessionSnapshot);
 
-            if (isPrimarySessionWindow)
+            if (isPrimarySessionWindow && !deferSessionRestore)
             {
                 sessionPersistence.RestoreSession();
             }
@@ -422,7 +479,9 @@ public partial class App : Application
             GetTransferTargets,
             MoveTabToWindowAsync,
             SearchOtherWindowTabs,
-            FocusTabInWindow);
+            FocusTabInWindow,
+            BroadcastSettingsChanged,
+            BackupDatabaseBeforeUpdate);
 
         var ctx = new WindowSessionContext(
             isPrivateWindow,
@@ -471,7 +530,8 @@ public partial class App : Application
             () => _openWindows.Count,
             persistBounds,
             windowIndex,
-            sp.GetRequiredService<ILoggerFactory>());
+            sp.GetRequiredService<ILoggerFactory>(),
+            sp.GetRequiredService<SiteZoomStore>());
 
         _openWindows.Add(window);
         window.Activated += (_, args) =>
@@ -575,14 +635,10 @@ public partial class App : Application
         }
         catch { }
 
-        try
+        if (_appPaths is not null)
         {
-            if (_appPaths is not null && File.Exists(_appPaths.CrashLockFilePath))
-            {
-                File.Delete(_appPaths.CrashLockFilePath);
-            }
+            StartupRecoveryPolicy.ClearOnCleanShutdown(_appPaths);
         }
-        catch { }
 
         if (_isVerifyMode && _verifyDataDir is not null)
         {
@@ -604,6 +660,28 @@ public partial class App : Application
     {
         var w = CreateBrowserWindow(isPrivateWindow: isPrivate, isPrimarySessionWindow: false);
         w.Activate();
+    }
+
+    private void BroadcastSettingsChanged()
+    {
+        foreach (var win in _openWindows.ToList())
+        {
+            if (!win.IsClosed)
+            {
+                win.ApplyExternalSettingsUpdate();
+            }
+        }
+    }
+
+    private string? BackupDatabaseBeforeUpdate(string versionTag)
+    {
+        var db = _serviceProvider?.GetService<SqliteDatabase>();
+        if (db is null || _appPaths is null) return null;
+        var cleanVer = string.Concat(versionTag.Trim().TrimStart('v', 'V').Where(c => char.IsLetterOrDigit(c) || c is '.' or '-' or '_'));
+        if (string.IsNullOrWhiteSpace(cleanVer)) cleanVer = "backup";
+        var backupPath = $"{_appPaths.DatabasePath}.bak.preupdate.{cleanVer}";
+        db.BackupToFile(backupPath);
+        return backupPath;
     }
 
     private IReadOnlyList<WindowTargetInfo> GetTransferTargets(Guid sourceWindowId, bool sourceIsPrivate)
@@ -767,6 +845,7 @@ public partial class App : Application
         services.AddSingleton<ClosedTabStore>();
         services.AddSingleton<AdBlockStore>();
         services.AddSingleton<SitePermissionStore>();
+        services.AddSingleton<SiteZoomStore>();
 
         services.AddSingleton<FilterEngine>();
         services.AddSingleton<FilterListUpdater>();
@@ -797,7 +876,7 @@ public partial class App : Application
             var paths = _appPaths ?? _serviceProvider?.GetService<AppPaths>() ?? new AppPaths();
             Directory.CreateDirectory(paths.LogsDirectory);
             var logFile = Path.Combine(paths.LogsDirectory, "crash.log");
-            File.AppendAllText(logFile, $"[{DateTimeOffset.Now:O}] UNHANDLED: {e.Exception}\n");
+            File.AppendAllText(logFile, $"[{DateTimeOffset.Now:O}] UNHANDLED: {LogSanitizer.SanitizeTextForLog(e.Exception.ToString())}\n");
         }
         catch
         {

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.IO;
+using Browser.Core.Utilities;
 using Microsoft.Extensions.Logging;
 
 namespace Browser.Services;
@@ -28,11 +29,26 @@ public sealed class RingFileLoggerProvider : ILoggerProvider
 
     public string[] GetRecentEntries() => _recentEntries.ToArray();
 
+    public void ClearLogs()
+    {
+        while (_recentEntries.TryDequeue(out _))
+        {
+        }
+
+        lock (_writeLock)
+        {
+            try { if (File.Exists(_logFilePath)) File.Delete(_logFilePath); } catch { }
+            try { if (File.Exists(_previousLogFilePath)) File.Delete(_previousLogFilePath); } catch { }
+        }
+    }
+
     internal void WriteEntry(LogLevel level, string category, string message, Exception? exception)
     {
+        var safeMsg = LogSanitizer.SanitizeTextForLog(message);
+        var safeEx = exception is null ? null : LogSanitizer.SanitizeTextForLog(exception.Message);
         var line = exception is null
-            ? $"[{DateTimeOffset.Now:HH:mm:ss.fff}] [{level}] {category}: {message}"
-            : $"[{DateTimeOffset.Now:HH:mm:ss.fff}] [{level}] {category}: {message} | {exception.GetType().Name}: {exception.Message}";
+            ? $"[{DateTimeOffset.Now:HH:mm:ss.fff}] [{level}] {category}: {safeMsg}"
+            : $"[{DateTimeOffset.Now:HH:mm:ss.fff}] [{level}] {category}: {safeMsg} | {exception.GetType().Name}: {safeEx}";
 
         _recentEntries.Enqueue(line);
         while (_recentEntries.Count > MaxRecentEntries && _recentEntries.TryDequeue(out _))

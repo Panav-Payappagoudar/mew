@@ -1,5 +1,5 @@
 #define MyAppName "Mew Browser"
-#define MyAppVersion "1.3.0"
+#define MyAppVersion "1.4.0"
 #define MyAppPublisher "Mew Project"
 #define MyAppExeName "MewBrowser.exe"
 #define PublishDir "..\artifacts\publish\win-x64"
@@ -151,6 +151,23 @@ begin
     if MsgBox('This Lightweight installer requires .NET 10 Runtime (and Windows App Runtime 2.7.2), which were not detected on this PC.'#13#10#13#10'For a zero-prerequisite install, download MewBrowserSetup-Standalone-win-x64.exe instead.'#13#10#13#10'Continue Lightweight installation anyway?', mbConfirmation, MB_YESNO) = IDNO then
     begin
       Result := False;
+    end;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  UserDataDir: String;
+begin
+  if (CurUninstallStep = usPostUninstall) and (not UninstallSilent()) then
+  begin
+    UserDataDir := ExpandConstant('{localappdata}\MewBrowser');
+    if DirExists(UserDataDir) then
+    begin
+      if MsgBox('Keep your Mew Browser bookmarks, history, spaces, and settings for future reinstalls?'#13#10#13#10'Click Yes to keep your profile data (recommended), or No to remove local Mew data from this PC.', mbConfirmation, MB_YESNO) = IDNO then
+      begin
+        DelTree(UserDataDir, True, True, True);
+      end;
     end;
   end;
 end;

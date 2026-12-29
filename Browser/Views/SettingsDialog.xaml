@@ -75,10 +75,19 @@
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button x:Name="SetDefaultBrowserBtn" Content="Default Apps Settings..." Click="SetDefaultBrowserBtn_Click" />
                         <Button x:Name="CheckUpdatesBtn" Content="Check for Updates" Click="CheckUpdatesBtn_Click" />
+                        <Button x:Name="DownloadVerifyUpdateBtn" Content="Download Verified Update" Visibility="Collapsed" Click="DownloadVerifyUpdateBtn_Click" />
+                        <Button x:Name="CancelUpdateDownloadBtn" Content="Cancel" Visibility="Collapsed" Click="CancelUpdateDownloadBtn_Click" />
                         <Button x:Name="OpenReleasePageBtn" Content="Open Download Page" Visibility="Collapsed" Click="OpenReleasePageBtn_Click" />
                         <Button x:Name="ResetSettingsBtn" Content="Reset Defaults" Click="ResetSettingsBtn_Click" />
                     </StackPanel>
+                    <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Visibility="Collapsed" />
                     <TextBlock x:Name="UpdateResultText" Text="Mew Browser" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                    <Border x:Name="UpdateConsentPanel" Visibility="Collapsed" Padding="10" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="UpdateConsentDetailsText" FontSize="11.5" TextWrapping="Wrap" />
+                            <Button x:Name="LaunchVerifiedInstallerBtn" Content="Back Up Profile &amp; Install Update" Style="{ThemeResource AccentButtonStyle}" Click="LaunchVerifiedInstallerBtn_Click" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </Border>
         </StackPanel>

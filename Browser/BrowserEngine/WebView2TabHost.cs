@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using Browser.AdBlocking;
 using Browser.Core.Navigation;
+using Browser.Core.Utilities;
 using Browser.Privacy;
 using Browser.Services;
 using Microsoft.Extensions.Logging;
@@ -220,6 +221,7 @@ public sealed class WebView2TabHost : IDisposable
             core.Settings.IsZoomControlEnabled = true;
             core.Settings.IsWebMessageEnabled = true;
             core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            core.Settings.AreHostObjectsAllowed = false;
 
             core.NavigationStarting += OnNavigationStarting;
             core.NavigationCompleted += OnNavigationCompleted;
@@ -268,7 +270,9 @@ public sealed class WebView2TabHost : IDisposable
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
                 """
                 (() => {
-                    if (window.__mewDirtyHooked) return;
+                    let isSameOriginTop = false;
+                    try { isSameOriginTop = window.top === window.self || window.top.location.origin === window.location.origin; } catch { isSameOriginTop = false; }
+                    if (!isSameOriginTop || window.__mewDirtyHooked) return;
                     window.__mewDirtyHooked = true;
                     let dirtySent = false;
                     let editSent = false;
@@ -589,6 +593,11 @@ public sealed class WebView2TabHost : IDisposable
         }
     }
 
+    public void ApplyOriginZoomBeforeNavigation(double factor)
+    {
+        ZoomFactor = Math.Clamp(factor, 0.5, 2.5);
+    }
+
     public async Task<string?> ExecuteScriptRawAsync(string script)
     {
         if (_webView?.CoreWebView2 is not { } core || core.IsSuspended)
@@ -653,7 +662,7 @@ public sealed class WebView2TabHost : IDisposable
                     args.IsRedirected))
             {
                 args.Cancel = true;
-                _logger.LogWarning("Blocked remote-to-file navigation attempt to {Uri}", args.Uri);
+                _logger.LogWarning("Blocked remote-to-file navigation attempt: {Target}", LogSanitizer.SanitizeUrlForLog(args.Uri, _isPrivate));
                 return;
             }
 
@@ -679,7 +688,7 @@ public sealed class WebView2TabHost : IDisposable
                         args.IsRedirected))
                 {
                     args.Cancel = true;
-                    _logger.LogWarning("Blocked remote-to-view-source-file navigation attempt to {Uri}", args.Uri);
+                    _logger.LogWarning("Blocked remote-to-view-source-file navigation attempt: {Target}", LogSanitizer.SanitizeUrlForLog(args.Uri, _isPrivate));
                     return;
                 }
             }
@@ -797,7 +806,7 @@ public sealed class WebView2TabHost : IDisposable
             args.HttpStatusCode == 0)
         {
             var errorText = FormatWebError(args.WebErrorStatus);
-            _logger.LogWarning("Navigation failed for {Url}: {Status}", CurrentUrl, args.WebErrorStatus);
+            _logger.LogWarning("Navigation failed for {Target}: {Status}", LogSanitizer.SanitizeUrlForLog(CurrentUrl, _isPrivate), args.WebErrorStatus);
             NavigationFailed?.Invoke(
                 this,
                 new ErrorPageInfo(
@@ -853,7 +862,7 @@ public sealed class WebView2TabHost : IDisposable
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Could not load favicon for {Uri}", FaviconUri);
+            _logger.LogDebug(ex, "Could not load favicon for {Target}", LogSanitizer.SanitizeUrlForLog(FaviconUri, _isPrivate));
         }
     }
 
@@ -905,7 +914,7 @@ public sealed class WebView2TabHost : IDisposable
         => DownloadStarting?.Invoke(this, args);
 
     private void OnPermissionRequested(CoreWebView2 sender, CoreWebView2PermissionRequestedEventArgs args)
-        => _privacyService.HandlePermissionRequested(sender, args, _dispatcherQueue, _xamlRootProvider, _isPrivate);
+        => _privacyService.HandlePermissionRequested(sender, args, _dispatcherQueue, _xamlRootProvider, _isPrivate, _profileName);
 
     private void OnServerCertificateErrorDetected(CoreWebView2 sender, CoreWebView2ServerCertificateErrorDetectedEventArgs args)
     {
@@ -1095,14 +1104,12 @@ public sealed class WebView2TabHost : IDisposable
     {
         try
         {
-            if (string.IsNullOrWhiteSpace(sender.Source) ||
-                (!sender.Source.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
-                 !sender.Source.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+            var msg = args.TryGetWebMessageAsString();
+            if (!SecurityNavigationPolicy.IsAllowedTopLevelWebMessage(sender.Source, args.Source, msg))
             {
                 return;
             }
 
-            var msg = args.TryGetWebMessageAsString();
             if (msg == "mew:dirty:1")
             {
                 HasUnsavedInput = true;

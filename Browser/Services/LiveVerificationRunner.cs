@@ -11,9 +11,22 @@ using Browser.Core.Storage;
 using Browser.Core.Tabs;
 using Browser.Core.Workspaces;
 using Browser.Views;
+using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
 
 namespace Browser.Services;
+
+public sealed record M1SecurityReport(
+    DateTimeOffset CapturedUtc,
+    bool SettingsPropagatedAcrossWindowsAndExistingTabs,
+    bool NewTabInheritedLatestSettings,
+    int SubscribersAfterRepeatedSettingsCycles,
+    bool ZeroSubscriberLeakAcrossRepeatedSettingsUpdates,
+    bool NormalAndPrivateLogsRedacted,
+    bool PrivatePermissionsIsolatedFromNormalAllows,
+    bool PrivatePermissionsClearedOnWindowClose,
+    bool AreHostObjectsDisabledAndCrossOriginIframeRejected,
+    bool TopLevelDirtyWebMessageAccepted);
 
 public sealed record UxOverhaulReport(
     DateTimeOffset CapturedUtc,
@@ -2206,6 +2219,288 @@ public sealed class LiveVerificationRunner
             catch { }
             try { win2?.Close(); } catch { }
             try { window.Close(); } catch { }
+            return 1;
+        }
+    }
+
+    public static async Task<int> RunM1SecuritySuiteAsync(
+        MainWindow window,
+        Func<MainWindow> createNormalWindow,
+        Func<MainWindow> createPrivateWindow,
+        BrowserSettings settings,
+        SitePermissionStore permissionStore,
+        AppPaths paths,
+        ILogger logger,
+        string outputJsonPath)
+    {
+        static int AllocPort()
+        {
+            using var l = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            l.Start();
+            return ((System.Net.IPEndPoint)l.LocalEndpoint).Port;
+        }
+
+        MainWindow? win2 = null;
+        MainWindow? privWin = null;
+        System.Net.HttpListener? listenerTop = null;
+        System.Net.HttpListener? listenerCross = null;
+        try
+        {
+            listenerTop = new System.Net.HttpListener();
+            int portA = AllocPort();
+            listenerTop.Prefixes.Add($"http://127.0.0.1:{portA}/");
+            listenerTop.Start();
+
+            listenerCross = new System.Net.HttpListener();
+            int portB = AllocPort();
+            listenerCross.Prefixes.Add($"http://127.0.0.1:{portB}/");
+            listenerCross.Start();
+
+            using var cts = new System.Threading.CancellationTokenSource();
+            var serverA = Task.Run(async () =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    System.Net.HttpListenerContext ctx;
+                    try { ctx = await listenerTop.GetContextAsync(); }
+                    catch { break; }
+
+                    var path = ctx.Request.Url?.AbsolutePath ?? "/";
+                    if (path == "/iframe-host")
+                    {
+                        var html = $$"""
+                            <!doctype html><html><head><title>TopHost</title></head><body>
+                            <iframe src="http://127.0.0.1:{{portB}}/cross-sub"></iframe>
+                            </body></html>
+                            """;
+                        var bytes = System.Text.Encoding.UTF8.GetBytes(html);
+                        ctx.Response.ContentType = "text/html; charset=utf-8";
+                        ctx.Response.ContentLength64 = bytes.Length;
+                        await ctx.Response.OutputStream.WriteAsync(bytes);
+                    }
+                    else if (path == "/priv-download")
+                    {
+                        var payload = System.Text.Encoding.UTF8.GetBytes("private payload");
+                        ctx.Response.ContentType = "application/octet-stream";
+                        ctx.Response.AddHeader("Content-Disposition", "attachment; filename=\"priv-secret-doc.txt\"");
+                        ctx.Response.ContentLength64 = payload.Length;
+                        await ctx.Response.OutputStream.WriteAsync(payload);
+                    }
+                    else
+                    {
+                        var html = "<!doctype html><html><head><title>Private Vault Title Secret</title></head><body><input id='inp' type='text' /></body></html>";
+                        var bytes = System.Text.Encoding.UTF8.GetBytes(html);
+                        ctx.Response.ContentType = "text/html; charset=utf-8";
+                        ctx.Response.ContentLength64 = bytes.Length;
+                        await ctx.Response.OutputStream.WriteAsync(bytes);
+                    }
+                    try { ctx.Response.Close(); } catch { }
+                }
+            }, cts.Token);
+
+            var serverB = Task.Run(async () =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    System.Net.HttpListenerContext ctx;
+                    try { ctx = await listenerCross.GetContextAsync(); }
+                    catch { break; }
+
+                    var html = """
+                        <!doctype html><html><body>
+                        <script>
+                            try { window.chrome?.webview?.postMessage('mew:dirty:1'); } catch {}
+                        </script>
+                        </body></html>
+                        """;
+                    var bytes = System.Text.Encoding.UTF8.GetBytes(html);
+                    ctx.Response.ContentType = "text/html; charset=utf-8";
+                    ctx.Response.ContentLength64 = bytes.Length;
+                    await ctx.Response.OutputStream.WriteAsync(bytes);
+                    try { ctx.Response.Close(); } catch { }
+                }
+            }, cts.Token);
+
+            // 1. Settings Propagation Across Multi-Window + Existing Tabs + New Tabs + Zero Leak Cycles
+            int subBefore = window.DownloadManager.SubscriberCount;
+            var t1 = window.ViewModel.TabManager.CreateTab(activate: true);
+            await window.NavigateForVerificationAsync(t1.Id, $"http://127.0.0.1:{portA}/oauth-cb?access_token=MY_SECRET_TOKEN_999&user=alice", 15000);
+            var h1 = window.TryGetTabHost(t1.Id)!;
+
+            win2 = createNormalWindow();
+            win2.Activate();
+            await Task.Delay(250);
+            var t2 = win2.ViewModel.TabManager.ActiveTab!;
+            await win2.NavigateForVerificationAsync(t2.Id, $"http://127.0.0.1:{portA}/page", 15000);
+            var h2 = win2.TryGetTabHost(t2.Id)!;
+
+            bool multiWinPropagatedOk = false;
+
+            for (int cycle = 0; cycle < 5; cycle++)
+            {
+                bool enableVal = cycle % 2 == 0;
+                settings.PasswordAutosaveEnabled = enableVal;
+                settings.GeneralAutofillEnabled = enableVal;
+                settings.TrackingPrevention = enableVal ? TrackingPreventionMode.Balanced : TrackingPreventionMode.Strict;
+                window.SessionContext.Coordinator?.BroadcastSettingsChanged?.Invoke();
+                await Task.Delay(80);
+            }
+
+            // Final cycle index=4 set enableVal=true, flip once more to false & assert both windows match false
+            settings.PasswordAutosaveEnabled = false;
+            settings.GeneralAutofillEnabled = false;
+            settings.TrackingPrevention = TrackingPreventionMode.Strict;
+            window.SessionContext.Coordinator?.BroadcastSettingsChanged?.Invoke();
+            await Task.Delay(120);
+
+            multiWinPropagatedOk =
+                h1.Core is { Settings: { IsPasswordAutosaveEnabled: false, IsGeneralAutofillEnabled: false } } &&
+                h2.Core is { Settings: { IsPasswordAutosaveEnabled: false, IsGeneralAutofillEnabled: false } } &&
+                h1.Core.Profile.PreferredTrackingPreventionLevel == Microsoft.Web.WebView2.Core.CoreWebView2TrackingPreventionLevel.Strict &&
+                h2.Core.Profile.PreferredTrackingPreventionLevel == Microsoft.Web.WebView2.Core.CoreWebView2TrackingPreventionLevel.Strict;
+
+            var t2New = win2.ViewModel.TabManager.CreateTab(activate: true);
+            await win2.NavigateForVerificationAsync(t2New.Id, $"http://127.0.0.1:{portA}/newtab-check", 15000);
+            var h2New = win2.TryGetTabHost(t2New.Id)!;
+            bool newTabInheritedOk = h2New.Core is { Settings: { IsPasswordAutosaveEnabled: false, IsGeneralAutofillEnabled: false } };
+
+            // Restore defaults so following suites unaffected
+            settings.PasswordAutosaveEnabled = true;
+            settings.GeneralAutofillEnabled = true;
+            settings.TrackingPrevention = TrackingPreventionMode.Balanced;
+            window.SessionContext.Coordinator?.BroadcastSettingsChanged?.Invoke();
+            await Task.Delay(80);
+
+            win2.Close();
+            win2 = null;
+            await Task.Delay(200);
+            int subAfter = window.DownloadManager.SubscriberCount;
+            bool zeroSubLeak = subAfter == subBefore;
+
+            // 2. WebView2 JS Bridge Hardening: AreHostObjectsAllowed == false, cross-origin iframe rejected, top-level accepted
+            var bridgeTab = window.ViewModel.TabManager.CreateTab(activate: true);
+            await window.NavigateForVerificationAsync(bridgeTab.Id, $"http://127.0.0.1:{portA}/iframe-host", 15000);
+            await Task.Delay(450);
+            var bridgeHost = window.TryGetTabHost(bridgeTab.Id)!;
+            bool hostObjDisabledAndIframeRejected =
+                bridgeHost.Core is { Settings.AreHostObjectsAllowed: false } &&
+                !bridgeHost.HasUnsavedInput &&
+                !bridgeTab.HasUnsavedInputHint;
+
+            await bridgeHost.Core!.ExecuteScriptAsync("window.chrome.webview.postMessage('mew:dirty:1');");
+            await Task.Delay(150);
+            bool topLevelAccepted = bridgeHost.HasUnsavedInput;
+
+            // 3. Private Permission Isolation (normal Allow must NOT bleed into Private)
+            string testOrigin = $"http://127.0.0.1:{portA}";
+            string[] kinds = ["Camera", "Microphone", "Geolocation", "ClipboardRead", Browser.Core.Navigation.PopupPolicy.PermissionKind];
+            foreach (var k in kinds) permissionStore.SetDecision(testOrigin, k, "Allow");
+
+            privWin = createPrivateWindow();
+            privWin.Activate();
+            await Task.Delay(250);
+            string privScope = $"Private_{privWin.SessionContext.WindowId:N}";
+            bool privIsolatedFromNormal = kinds.All(k =>
+                window.PrivacyService.GetEffectivePermissionDecision(testOrigin, k, isPrivate: false) == "Allow" &&
+                window.PrivacyService.GetEffectivePermissionDecision(testOrigin, k, isPrivate: true, privScope) is null);
+
+            window.PrivacyService.RecordPrivatePermissionDecision(privScope, testOrigin, "Camera", allow: true);
+            bool scopedGrantWorked =
+                window.PrivacyService.GetEffectivePermissionDecision(testOrigin, "Camera", isPrivate: true, privScope) == "Allow" &&
+                window.PrivacyService.GetEffectivePermissionDecision(testOrigin, "Camera", isPrivate: true, "OtherPrivateScope") is null;
+
+            // Navigate Private tab + trigger private download + synthetic exception log to verify log sanitization
+            var pTab = privWin.ViewModel.TabManager.ActiveTab!;
+            await privWin.NavigateForVerificationAsync(pTab.Id, $"http://127.0.0.1:{portA}/private-vault?priv_tok=PRIV_SECRET_777", 15000);
+            await privWin.NavigateForVerificationAsync(pTab.Id, $"http://127.0.0.1:{portA}/priv-download", 15000);
+            await Task.Delay(400);
+
+            logger.LogWarning(
+                new InvalidOperationException(@"Simulated error for https://priv.example/cb?tok=EX_TOK_888 at C:\Users\SecretUser\Docs\tax.pdf"),
+                "Synthetic exception test");
+
+            // Also trigger a normal failed nav log with query string
+            var failTab = window.ViewModel.TabManager.CreateTab(activate: true);
+            await window.NavigateForVerificationAsync(failTab.Id, "http://127.0.0.1:1/fail-path?secret=NORM_FAIL_TOKEN", 8000);
+            await Task.Delay(150);
+
+            privWin.Close();
+            privWin = null;
+            for (int wait = 0; wait < 25; wait++)
+            {
+                if (window.PrivacyService.GetEffectivePermissionDecision(testOrigin, "Camera", isPrivate: true, privScope) is null)
+                {
+                    break;
+                }
+                await Task.Delay(100);
+            }
+            bool privPermClearedOnClose = scopedGrantWorked &&
+                window.PrivacyService.GetEffectivePermissionDecision(testOrigin, "Camera", isPrivate: true, privScope) is null;
+
+            foreach (var k in kinds) permissionStore.Remove(testOrigin, k);
+
+            // Inspect all logs in paths.LogsDirectory
+            string combinedLogs = string.Empty;
+            if (Directory.Exists(paths.LogsDirectory))
+            {
+                foreach (var logFile in Directory.GetFiles(paths.LogsDirectory, "*.log"))
+                {
+                    combinedLogs += File.ReadAllText(logFile);
+                }
+            }
+
+            string[] forbiddenTokens =
+            [
+                "MY_SECRET_TOKEN_999",
+                "oauth-cb",
+                "PRIV_SECRET_777",
+                "Private Vault Title Secret",
+                "priv-secret-doc.txt",
+                "priv-vault",
+                "EX_TOK_888",
+                "SecretUser",
+                "tax.pdf",
+                "NORM_FAIL_TOKEN",
+                "fail-path"
+            ];
+            bool logsRedacted = forbiddenTokens.All(tok => !combinedLogs.Contains(tok, StringComparison.OrdinalIgnoreCase));
+
+            cts.Cancel();
+            listenerTop.Stop();
+            listenerCross.Stop();
+
+            var report = new M1SecurityReport(
+                DateTimeOffset.UtcNow,
+                multiWinPropagatedOk,
+                newTabInheritedOk,
+                subAfter,
+                zeroSubLeak,
+                logsRedacted,
+                privIsolatedFromNormal,
+                privPermClearedOnClose,
+                hostObjDisabledAndIframeRejected,
+                topLevelAccepted);
+
+            var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
+            Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);
+            await File.WriteAllTextAsync(outputJsonPath, json);
+
+            window.Close();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);
+                await File.WriteAllTextAsync(outputJsonPath + ".err.txt", ex.ToString());
+            }
+            catch { }
+            try { privWin?.Close(); } catch { }
+            try { win2?.Close(); } catch { }
+            try { listenerTop?.Stop(); } catch { }
+            try { listenerCross?.Stop(); } catch { }
+            window.Close();
             return 1;
         }
     }
