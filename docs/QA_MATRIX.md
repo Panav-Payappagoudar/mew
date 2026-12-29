@@ -1,4 +1,4 @@
-# Mew Browser (`v1.4.0`) — Public QA & Compatibility Matrix
+# Mew Browser (`v1.4.1`) — Public QA & Compatibility Matrix
 
 This matrix explicitly separates verified automated results from manual, physical-hardware, and external-account checks. No unexecuted check is marked passed.
 
@@ -24,13 +24,13 @@ This matrix explicitly separates verified automated results from manual, physica
 
 | Check | Category | Environment Needed | Status |
 |---|---|---|---|
-| Clean install + upgrade (`v1.3.0` -> `v1.4.0`) + profile retention | Manual Desktop | Clean Windows 10 (19041+) & Windows 11 VMs | **NOT RUN HERE** |
+| Clean install + upgrade (`v1.4.0` -> `v1.4.1`) + profile retention | Manual Desktop | Clean Windows 10 (19041+) & Windows 11 VMs | **NOT RUN HERE** |
 | Uninstaller interactive prompt (`Keep profile? Yes/No`) | Manual Desktop | Clean Windows VM | **NOT RUN HERE** |
-| End-to-end in-app updater download + launch against live GitHub `v1.4.x` release | Manual Desktop | Installed `v1.4.0` + newer tag on GitHub | **NOT RUN HERE** |
+| End-to-end in-app updater download + launch against live GitHub `v1.4.x` release | Manual Desktop | Installed `v1.4.1` + newer tag on GitHub | **NOT RUN HERE** |
 | Signed Authenticode + SmartScreen + non-Dev-Mode MSIX install | Manual + External Cert | Provisioned Authenticode cert (`docs/RELEASE_AND_SIGNING.md`) | **BLOCKED ON EXTERNAL CERT** |
 | Interactive Print (`Ctrl+P`), Save As (`Ctrl+S`), File upload picker, Explorer file Drag-Drop | Manual Desktop | Interactive desktop session | **NOT RUN HERE** |
 | Interactive 3-crash Startup Recovery modal (`Safe Mode` / `Reset Session Tabs`) | Manual Desktop | Local crash simulation | **NOT RUN HERE** |
 | Physical Display Scaling (`125%`, `150%`, `200%`) & Multi-Monitor window drag | Physical Hardware | Multi-monitor / high-DPI laptop | **NOT RUN HERE** (`Automation ran at 96 DPI / 100%`) |
 | Long-running `20–30` tab session + Windows Sleep/Resume + low-RAM test | Manual Stress | Extended desktop dogfooding (2–4 weeks) | **NOT RUN HERE** |
 | Full signed-in workflows (Gmail, Docs, Drive uploads, Figma, Discord WebRTC calls, M365) | External Account Required | Personal authenticated user accounts | **NOT RUN HERE** |
-| Windows on ARM64 build & runtime test | Physical ARM64 Hardware | Snapdragon / ARM64 Windows 11 PC | **NOT SUPPORTED IN v1.4.0** |
+| Windows on ARM64 build & runtime test | Physical ARM64 Hardware | Snapdragon / ARM64 Windows 11 PC | **NOT SUPPORTED IN v1.4.1** |

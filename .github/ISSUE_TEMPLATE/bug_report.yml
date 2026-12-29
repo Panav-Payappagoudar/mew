@@ -7,7 +7,7 @@ body:
     id: mew_version
     attributes:
       label: Mew Version & Installer Type
-      placeholder: e.g. v1.4.0 (Standalone EXE / Lightweight EXE / MSIX)
+      placeholder: e.g. v1.4.1 (Standalone EXE / Lightweight EXE / MSIX)
     validations:
       required: true
   - type: input
