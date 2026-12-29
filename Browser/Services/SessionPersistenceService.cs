@@ -72,7 +72,8 @@ public sealed class SessionPersistenceService : IDisposable
                 _tabManager.LoadClosedHistory(recentClosed);
             }
 
-            if (_settings.RestoreLastSession)
+            bool shouldRestore = _settings.StartupBehavior == StartupBehavior.RestorePreviousSession && _settings.RestoreLastSession;
+            if (shouldRestore)
             {
                 var session = _sessionStore.Load();
                 if (session.Tabs.Count > 0)
@@ -87,6 +88,14 @@ public sealed class SessionPersistenceService : IDisposable
             }
 
             _tabManager.SwitchSpace(activeSpace.Id, activeSpace.ActiveTabId);
+            if (_settings.StartupBehavior == StartupBehavior.OpenHomepage &&
+                !string.IsNullOrWhiteSpace(_settings.HomepageUrl) &&
+                !_settings.HomepageUrl.Equals("mew://newtab", StringComparison.OrdinalIgnoreCase) &&
+                _tabManager.ActiveTab is { } homeTab)
+            {
+                homeTab.Url = _settings.HomepageUrl.Trim();
+                homeTab.Title = homeTab.Url;
+            }
             _isLoaded = true;
             HookAutoSave();
         }

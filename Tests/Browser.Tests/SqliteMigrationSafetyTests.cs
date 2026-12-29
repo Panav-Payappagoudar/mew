@@ -22,18 +22,20 @@ public class SqliteMigrationSafetyTests : IDisposable
     {
         var dbPath = Path.Combine(_tempDir, "mew.db");
 
-        // 1. Seed a genuine v3 database populated with user data
-        var v3Db = new SqliteDatabase(dbPath, AppDatabaseMigrations.All);
-        v3Db.EnsureSchema();
-        Assert.Equal(3, v3Db.GetSchemaVersion());
+        // 1. Seed a genuine current-schema database populated with user data
+        int currentVer = AppDatabaseMigrations.LatestSchemaVersion;
+        int nextVer = currentVer + 1;
+        var baseDb = new SqliteDatabase(dbPath, AppDatabaseMigrations.All);
+        baseDb.EnsureSchema();
+        Assert.Equal(currentVer, baseDb.GetSchemaVersion());
 
-        var bmStore = new BookmarkStore(v3Db);
+        var bmStore = new BookmarkStore(baseDb);
         bmStore.Upsert("Important Bookmark", "https://example.org/important", "Bookmarks", showOnBar: true);
 
-        var histStore = new HistoryStore(v3Db);
+        var histStore = new HistoryStore(baseDb);
         histStore.RecordVisit("https://example.org/article", "Saved Article");
 
-        var dlStore = new DownloadStore(v3Db);
+        var dlStore = new DownloadStore(baseDb);
         dlStore.Upsert(new DownloadRecord(
             Guid.NewGuid(),
             "https://example.org/archive.zip",
@@ -47,16 +49,16 @@ public class SqliteMigrationSafetyTests : IDisposable
 
         SqliteConnection.ClearAllPools();
 
-        // 2. Attempt upgrade with a deliberately broken v4 migration (invalid SQL halfway through)
+        // 2. Attempt upgrade with a deliberately broken next migration (invalid SQL halfway through)
         var brokenMigrations = new List<DatabaseMigration>(AppDatabaseMigrations.All)
         {
-            new(4, "Broken V4 migration", (conn, tx) =>
+            new(nextVer, "Broken next migration", (conn, tx) =>
             {
                 using var cmd = conn.CreateCommand();
                 cmd.Transaction = tx;
                 cmd.CommandText = """
-                    CREATE TABLE v4_temp (id INTEGER PRIMARY KEY);
-                    INSERT INTO v4_temp VALUES (1);
+                    CREATE TABLE v_next_temp (id INTEGER PRIMARY KEY);
+                    INSERT INTO v_next_temp VALUES (1);
                     THIS IS INVALID SQL SYNTAX AND MUST ROLL BACK;
                     """;
                 cmd.ExecuteNonQuery();
@@ -65,7 +67,7 @@ public class SqliteMigrationSafetyTests : IDisposable
 
         var upgradeDb = new SqliteDatabase(dbPath, brokenMigrations);
         var migEx = Assert.Throws<DatabaseMigrationException>(() => upgradeDb.EnsureSchema());
-        Assert.Equal(4, migEx.TargetVersion);
+        Assert.Equal(nextVer, migEx.TargetVersion);
         Assert.NotNull(migEx.BackupPath);
         Assert.True(File.Exists(migEx.BackupPath!), "Pre-migration backup must exist after failed migration");
         Assert.True(SqliteDatabase.VerifyDatabaseIntegrity(migEx.BackupPath!), "Pre-migration backup must pass SQLite integrity check");
@@ -75,10 +77,10 @@ public class SqliteMigrationSafetyTests : IDisposable
         Assert.True(File.Exists(dbPath));
         Assert.True(SqliteDatabase.VerifyDatabaseIntegrity(dbPath));
 
-        // Re-open at v3 cleanly and confirm every user row survived + temp table rolled back
+        // Re-open at current version cleanly and confirm every user row survived + temp table rolled back
         var verifyDb = new SqliteDatabase(dbPath, AppDatabaseMigrations.All);
         verifyDb.EnsureSchema();
-        Assert.Equal(3, verifyDb.GetSchemaVersion());
+        Assert.Equal(currentVer, verifyDb.GetSchemaVersion());
         Assert.Single(new BookmarkStore(verifyDb).GetAll());
         Assert.Equal("Important Bookmark", new BookmarkStore(verifyDb).GetAll()[0].Title);
         Assert.Single(new HistoryStore(verifyDb).Search("article"));
@@ -86,51 +88,78 @@ public class SqliteMigrationSafetyTests : IDisposable
 
         using var conn = verifyDb.CreateConnection();
         using var checkCmd = conn.CreateCommand();
-        checkCmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='v4_temp';";
+        checkCmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='v_next_temp';";
         Assert.Equal(0L, Convert.ToInt64(checkCmd.ExecuteScalar()));
 
-        // 4. Subsequent corrected v4 migration succeeds cleanly on the preserved database
+        // 4. Subsequent corrected migration succeeds cleanly on the preserved database
         SqliteConnection.ClearAllPools();
         var fixedMigrations = new List<DatabaseMigration>(AppDatabaseMigrations.All)
         {
-            new(4, "Valid V4 migration", (c, t) =>
+            new(nextVer, "Valid next migration", (c, t) =>
             {
                 using var cmd = c.CreateCommand();
                 cmd.Transaction = t;
-                cmd.CommandText = "CREATE TABLE IF NOT EXISTS v4_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);";
+                cmd.CommandText = "CREATE TABLE IF NOT EXISTS v_next_meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);";
                 cmd.ExecuteNonQuery();
             })
         };
         var recoveredDb = new SqliteDatabase(dbPath, fixedMigrations);
         recoveredDb.EnsureSchema();
-        Assert.Equal(4, recoveredDb.GetSchemaVersion());
+        Assert.Equal(nextVer, recoveredDb.GetSchemaVersion());
         Assert.Single(new BookmarkStore(recoveredDb).GetAll());
+    }
+
+    [Fact]
+    public void EnsureSchema_V3ToV4Migration_PreservesDataAndCreatesQuickPinsTable()
+    {
+        var dbPath = Path.Combine(_tempDir, "v3_to_v4.db");
+        var v3Migrations = AppDatabaseMigrations.All.Where(m => m.TargetVersion <= 3).ToList();
+        var v3Db = new SqliteDatabase(dbPath, v3Migrations);
+        v3Db.EnsureSchema();
+        Assert.Equal(3, v3Db.GetSchemaVersion());
+        new BookmarkStore(v3Db).Upsert("Pre-V4 Bookmark", "https://example.org/pre-v4");
+        new SiteZoomStore(v3Db).SetZoom("https://example.org", 1.25);
+
+        SqliteConnection.ClearAllPools();
+
+        var v4Db = new SqliteDatabase(dbPath, AppDatabaseMigrations.All);
+        v4Db.EnsureSchema();
+        Assert.Equal(AppDatabaseMigrations.LatestSchemaVersion, v4Db.GetSchemaVersion());
+        Assert.Single(new BookmarkStore(v4Db).GetAll());
+        Assert.Equal(1.25, new SiteZoomStore(v4Db).GetZoom("https://example.org"));
+
+        var qpStore = new QuickPinStore(v4Db);
+        Assert.Empty(qpStore.GetAll());
+        Assert.True(qpStore.TryAdd("Mew", "https://github.com/Panav-Payappagoudar/mew", out _, out _));
+        Assert.Single(qpStore.GetAll());
     }
 
     [Fact]
     public void EnsureSchema_BackupFailure_AbortsMigrationBeforeAnyDdl()
     {
+        int currentVer = AppDatabaseMigrations.LatestSchemaVersion;
+        int nextVer = currentVer + 1;
         var dbPath = Path.Combine(_tempDir, "bak_fail.db");
-        var v3Db = new SqliteDatabase(dbPath, AppDatabaseMigrations.All);
-        v3Db.EnsureSchema();
-        new BookmarkStore(v3Db).Upsert("Keep Me", "https://example.org/keep");
+        var baseDb = new SqliteDatabase(dbPath, AppDatabaseMigrations.All);
+        baseDb.EnsureSchema();
+        new BookmarkStore(baseDb).Upsert("Keep Me", "https://example.org/keep");
         SqliteConnection.ClearAllPools();
 
-        // Obstruct .bak.v3 path with a directory so SQLite online backup cannot write it
-        Directory.CreateDirectory($"{dbPath}.bak.v3");
+        // Obstruct .bak.vN path with a directory so SQLite online backup cannot write it
+        Directory.CreateDirectory($"{dbPath}.bak.v{currentVer}");
 
         bool migrationDdlInvoked = false;
-        var v4Migrations = new List<DatabaseMigration>(AppDatabaseMigrations.All)
+        var nextMigrations = new List<DatabaseMigration>(AppDatabaseMigrations.All)
         {
-            new(4, "Should not run without verified backup", (_, _) => migrationDdlInvoked = true)
+            new(nextVer, "Should not run without verified backup", (_, _) => migrationDdlInvoked = true)
         };
 
-        var upgradeDb = new SqliteDatabase(dbPath, v4Migrations);
+        var upgradeDb = new SqliteDatabase(dbPath, nextMigrations);
         var ex = Assert.Throws<DatabaseMigrationException>(() => upgradeDb.EnsureSchema());
-        Assert.Equal(4, ex.TargetVersion);
+        Assert.Equal(nextVer, ex.TargetVersion);
         Assert.Null(ex.BackupPath);
         Assert.False(migrationDdlInvoked, "Migration DDL must not execute if pre-migration backup fails");
-        Assert.Equal(3, new SqliteDatabase(dbPath, AppDatabaseMigrations.All).GetSchemaVersion());
+        Assert.Equal(currentVer, new SqliteDatabase(dbPath, AppDatabaseMigrations.All).GetSchemaVersion());
         Assert.Single(new BookmarkStore(new SqliteDatabase(dbPath, AppDatabaseMigrations.All)).GetAll());
     }
 
@@ -150,7 +179,7 @@ public class SqliteMigrationSafetyTests : IDisposable
         db.EnsureSchema();
 
         Assert.True(db.WasDatabaseRecovered);
-        Assert.Equal(3, db.GetSchemaVersion());
+        Assert.Equal(AppDatabaseMigrations.LatestSchemaVersion, db.GetSchemaVersion());
         Assert.NotEmpty(Directory.GetFiles(_tempDir, "*.corrupt.*"));
     }
 

@@ -10,15 +10,17 @@ namespace Browser.BrowserEngine;
 public sealed class WebView2EnvironmentService : IWebView2EnvironmentService
 {
     private readonly AppPaths _paths;
+    private readonly BrowserSettings _settings;
     private readonly ILogger<WebView2EnvironmentService> _logger;
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private CoreWebView2Environment? _environment;
 
     public CoreWebView2Environment? CurrentEnvironment => _environment;
 
-    public WebView2EnvironmentService(AppPaths paths, ILogger<WebView2EnvironmentService> logger)
+    public WebView2EnvironmentService(AppPaths paths, BrowserSettings settings, ILogger<WebView2EnvironmentService> logger)
     {
         _paths = paths;
+        _settings = settings;
         _logger = logger;
     }
 
@@ -42,9 +44,14 @@ public sealed class WebView2EnvironmentService : IWebView2EnvironmentService
             var options = new CoreWebView2EnvironmentOptions
             {
                 AllowSingleSignOnUsingOSPrimaryAccount = true,
+                AreBrowserExtensionsEnabled = _settings.BrowserExtensionsEnabled,
                 // Keep SmartScreen enabled for security; trim only non-essential UI surfaces
                 AdditionalBrowserArguments = "--disable-features=TranslateUI --autoplay-policy=user-gesture-required"
             };
+            if (!string.IsNullOrWhiteSpace(_settings.PreferredLanguage))
+            {
+                options.Language = _settings.PreferredLanguage.Trim();
+            }
 
             _logger.LogInformation("Initializing shared CoreWebView2Environment");
             _environment = await CoreWebView2Environment.CreateWithOptionsAsync(

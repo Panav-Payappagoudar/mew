@@ -1,4 +1,4 @@
-# Mew Browser (`v1.4.1`)
+# Mew Browser (`v1.4.2`)
 
 A lightweight, native Windows web browser built with C#, .NET 10, WinUI 3, Microsoft Edge WebView2, and SQLite.
 
@@ -6,7 +6,7 @@ Inspired by the restrained minimalism and resource discipline of Search Browser 
 
 ---
 
-## Download & Install (`v1.4.1`)
+## Download & Install (`v1.4.2`)
 
 1. Go to the [Latest GitHub Release](https://github.com/Panav-Payappagoudar/mew/releases/latest).
 2. **Recommended for most Windows users**: Download **`MewBrowserSetup-Standalone-win-x64.exe`** (`44.65 MiB`).
@@ -20,7 +20,7 @@ Inspired by the restrained minimalism and resource discipline of Search Browser 
 5. **Update**: Inside Mew, open **Settings (`Ctrl+,`) → Check for Updates**. When both manifest ECDSA signing (`update-manifest.json.sig`) and trusted Authenticode publisher signing are provisioned in the release build, Mew downloads into a restricted local staging folder, verifies SHA-256 + Authenticode publisher identity, backs up `mew.db`, and revalidates before launch; on unsigned community builds, in-app auto-install stays disabled and Settings opens GitHub Releases cleanly for manual download and `SHA256SUMS.txt` verification.
 6. **Uninstall**: Use **Windows Settings → Apps → Installed apps → Mew Browser → Uninstall**. Interactive uninstall preserves `%LOCALAPPDATA%\MewBrowser` by default and prompts before removing bookmarks/history.
 
-> **SmartScreen & Signing Notice**: Current public builds (`v1.4.1`) include SHA-256 checksums and GitHub Artifact Attestations (proving CI build provenance), which are distinct from Windows Authenticode publisher code signing. Until an Authenticode certificate is provisioned, SmartScreen prompts appear on first run. See [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) and [RELEASE_AND_SIGNING.md](docs/RELEASE_AND_SIGNING.md).
+> **SmartScreen & Signing Notice**: Current public builds (`v1.4.2`) include SHA-256 checksums and GitHub Artifact Attestations (proving CI build provenance), which are distinct from Windows Authenticode publisher code signing. Until an Authenticode certificate is provisioned, SmartScreen prompts appear on first run. See [TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) and [RELEASE_AND_SIGNING.md](docs/RELEASE_AND_SIGNING.md).
 
 ---
 

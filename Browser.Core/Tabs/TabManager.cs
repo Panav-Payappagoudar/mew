@@ -13,6 +13,7 @@ public sealed class TabManager : ITabManager
 
     public Guid ActiveSpaceId { get; private set; }
     public BrowserTabModel? ActiveTab { get; private set; }
+    public bool OpenNewTabsAtEnd { get; set; } = true;
 
     public IReadOnlyList<BrowserTabModel> Tabs => _tabs;
     public IReadOnlyList<TabGroupModel> Groups => _groups;
@@ -58,10 +59,16 @@ public sealed class TabManager : ITabManager
         };
 
         var spaceTabs = GetTabsForSpace(targetSpace);
+        int pinnedCount = spaceTabs.Count(t => t.IsPinned);
         int insertIndex;
         if (isPinned)
         {
-            insertIndex = spaceTabs.Count(t => t.IsPinned);
+            insertIndex = pinnedCount;
+        }
+        else if (!OpenNewTabsAtEnd && targetSpace == ActiveSpaceId && ActiveTab is { } active && active.SpaceId == targetSpace)
+        {
+            int activeIdx = spaceTabs.ToList().FindIndex(t => t.Id == active.Id);
+            insertIndex = activeIdx >= 0 ? Math.Max(pinnedCount, activeIdx + 1) : spaceTabs.Count;
         }
         else
         {
@@ -170,6 +177,46 @@ public sealed class TabManager : ITabManager
     }
 
     public void CloseTab(Guid tabId) => CloseTabInternal(tabId, recordHistory: true);
+
+    public bool TryCloseTabOrRequestWindowClose(Guid tabId)
+    {
+        var tab = FindTab(tabId);
+        if (tab is null) return true;
+
+        if (_tabs.Count <= 1)
+        {
+            RecordClosedTab(tab);
+            return false;
+        }
+
+        var spaceId = tab.SpaceId;
+        var spaceTabsBefore = GetTabsForSpace(spaceId).ToList();
+        var closedIdx = spaceTabsBefore.FindIndex(t => t.Id == tab.Id);
+
+        RecordClosedTab(tab);
+        TabClosing?.Invoke(tab);
+        _tabs.Remove(tab);
+        ReindexSpaceTabs(spaceId);
+
+        var remaining = GetTabsForSpace(spaceId);
+        if (remaining.Count > 0)
+        {
+            if (ActiveTab?.Id == tab.Id)
+            {
+                var nextIdx = Math.Clamp(closedIdx, 0, remaining.Count - 1);
+                SetActiveTab(remaining[nextIdx]);
+            }
+        }
+        else if (_tabs.Count > 0)
+        {
+            var fallback = _tabs.OrderBy(t => t.OrderIndex).First();
+            ActiveSpaceId = fallback.SpaceId;
+            SetActiveTab(fallback);
+        }
+
+        TabsChanged?.Invoke();
+        return true;
+    }
 
     public void RemoveTabWithoutRecordingHistory(Guid tabId) => CloseTabInternal(tabId, recordHistory: false);
 

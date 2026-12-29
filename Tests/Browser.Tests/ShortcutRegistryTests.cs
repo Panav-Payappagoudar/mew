@@ -115,4 +115,53 @@ public class ShortcutRegistryTests
         Assert.Equal("Ctrl+Shift+Space", ShortcutRegistry.NormalizeCommandPaletteShortcut("ctrl+shift+space"));
         Assert.Equal("Ctrl+Alt+K", ShortcutRegistry.NormalizeCommandPaletteShortcut("Ctrl+Alt+K"));
     }
+
+    [Fact]
+    public void CustomShortcutBindings_ValidateRebindAndSuppressOldDefault()
+    {
+        var custom = new System.Collections.Generic.Dictionary<string, string>(System.StringComparer.OrdinalIgnoreCase);
+
+        // Text-editing shortcuts and fixed conflicts must be rejected
+        Assert.False(ShortcutRegistry.TryValidateCustomShortcut(
+            BrowserShortcutCommand.DuplicateTab,
+            "Ctrl+C",
+            custom,
+            ShortcutRegistry.DefaultCommandPaletteShortcut,
+            out _,
+            out _));
+
+        Assert.False(ShortcutRegistry.TryValidateCustomShortcut(
+            BrowserShortcutCommand.DuplicateTab,
+            "Ctrl+T",
+            custom,
+            ShortcutRegistry.DefaultCommandPaletteShortcut,
+            out _,
+            out _));
+
+        // Valid custom chord succeeds and overrides default resolution
+        Assert.True(ShortcutRegistry.TryValidateCustomShortcut(
+            BrowserShortcutCommand.DuplicateTab,
+            "Ctrl+Alt+D",
+            custom,
+            ShortcutRegistry.DefaultCommandPaletteShortcut,
+            out var normalized,
+            out var error));
+        Assert.Null(error);
+        Assert.Equal("Ctrl+Alt+D", normalized);
+        custom[BrowserShortcutCommand.DuplicateTab.ToString()] = normalized;
+
+        Assert.Equal(
+            BrowserShortcutCommand.DuplicateTab,
+            ShortcutRegistry.Resolve(ShortcutRegistry.VkD, ShortcutModifiers.Control | ShortcutModifiers.Alt, ShortcutFocusContext.WebPage, customShortcuts: custom));
+
+        // Old default Ctrl+Shift+D no longer executes DuplicateTab after rebinding
+        Assert.Equal(
+            BrowserShortcutCommand.None,
+            ShortcutRegistry.Resolve(ShortcutRegistry.VkD, ShortcutModifiers.Control | ShortcutModifiers.Shift, ShortcutFocusContext.WebPage, customShortcuts: custom));
+
+        var catalog = ShortcutRegistry.GetShortcutCatalog(custom);
+        var dupEntry = Assert.Single(catalog, e => e.Command == BrowserShortcutCommand.DuplicateTab);
+        Assert.True(dupEntry.IsCustomized);
+        Assert.Equal("Ctrl+Alt+D", dupEntry.EffectiveChordDisplay);
+    }
 }

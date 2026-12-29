@@ -9,6 +9,7 @@ public interface ITabManager
     IReadOnlyList<TabGroupModel> Groups { get; }
     BrowserTabModel? ActiveTab { get; }
     Guid ActiveSpaceId { get; }
+    bool OpenNewTabsAtEnd { get; set; }
     bool CanReopenClosedTab { get; }
     IReadOnlyList<ClosedTabEntry> ClosedHistory { get; }
 
@@ -25,6 +26,7 @@ public interface ITabManager
     void SelectPreviousTab();
     void SelectTabByIndex(int zeroBasedIndex);
     void CloseTab(Guid tabId);
+    bool TryCloseTabOrRequestWindowClose(Guid tabId);
     void RemoveTabWithoutRecordingHistory(Guid tabId);
     void CloseOtherTabs(Guid keepTabId);
     void CloseTabsBelow(Guid tabId);

@@ -6,7 +6,7 @@
 param(
     [string]$ProjectPath = "Browser\Browser.csproj",
     [string]$OutputPath = "artifacts\installer\sbom-cyclonedx.json",
-    [string]$AppVersion = "1.4.1",
+    [string]$AppVersion = "1.4.2",
     [string]$InnoSetupVersion = "6.7.1"
 )
 

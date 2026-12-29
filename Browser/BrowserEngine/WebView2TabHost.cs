@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
@@ -40,6 +41,8 @@ public sealed class WebView2TabHost : IDisposable
     private readonly DispatcherQueue _dispatcherQueue;
     private readonly Func<XamlRoot?> _xamlRootProvider;
     private readonly Func<string> _paletteShortcutProvider;
+    private readonly Func<IReadOnlyDictionary<string, string>?> _customShortcutsProvider;
+    private readonly Func<bool> _shouldInterceptEscapeProvider;
     private readonly ILogger<WebView2TabHost> _logger;
     private readonly SemaphoreSlim _initLock = new(1, 1);
 
@@ -107,7 +110,9 @@ public sealed class WebView2TabHost : IDisposable
         ILogger<WebView2TabHost> logger,
         bool isPrivate = false,
         string profileName = "Default",
-        Func<string>? paletteShortcutProvider = null)
+        Func<string>? paletteShortcutProvider = null,
+        Func<IReadOnlyDictionary<string, string>?>? customShortcutsProvider = null,
+        Func<bool>? shouldInterceptEscapeProvider = null)
     {
         TabId = tabId;
         _environmentService = environmentService;
@@ -120,6 +125,8 @@ public sealed class WebView2TabHost : IDisposable
         _isPrivate = isPrivate;
         _profileName = string.IsNullOrWhiteSpace(profileName) ? "Default" : profileName;
         _paletteShortcutProvider = paletteShortcutProvider ?? (() => ShortcutRegistry.DefaultCommandPaletteShortcut);
+        _customShortcutsProvider = customShortcutsProvider ?? (() => null);
+        _shouldInterceptEscapeProvider = shouldInterceptEscapeProvider ?? (() => false);
     }
 
     public WebView2 EnsureControlCreated()
@@ -162,11 +169,19 @@ public sealed class WebView2TabHost : IDisposable
         if (shift) modifiers |= ShortcutModifiers.Shift;
         if (alt) modifiers |= ShortcutModifiers.Alt;
 
+        if (e.Key == VirtualKey.Escape && _shouldInterceptEscapeProvider())
+        {
+            e.Handled = true;
+            ShellShortcutPressed?.Invoke(this, e.Key, modifiers);
+            return;
+        }
+
         if (ShortcutRegistry.ShouldInterceptInWebView(
                 (int)e.Key,
                 modifiers,
                 _isEditableFocused,
-                _paletteShortcutProvider()))
+                _paletteShortcutProvider(),
+                _customShortcutsProvider()))
         {
             e.Handled = true;
             ShellShortcutPressed?.Invoke(this, e.Key, modifiers);
@@ -717,7 +732,7 @@ public sealed class WebView2TabHost : IDisposable
             : args.Uri;
         _activeNavigationId = args.NavigationId;
         CurrentSecurityInfo = new SiteSecuritySnapshot(
-            displayUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? "secure" : "neutral",
+            "neutral",
             null, null, null, null, false, null);
         IsLoading = true;
         _isEditableFocused = false;
@@ -802,18 +817,37 @@ public sealed class WebView2TabHost : IDisposable
         }
 
         if (!args.IsSuccess &&
-            args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled &&
-            args.HttpStatusCode == 0)
+            args.HttpStatusCode == 0 &&
+            (args.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled || CurrentSecurityInfo.HasCertificateError))
         {
-            var errorText = FormatWebError(args.WebErrorStatus);
-            _logger.LogWarning("Navigation failed for {Target}: {Status}", LogSanitizer.SanitizeUrlForLog(CurrentUrl, _isPrivate), args.WebErrorStatus);
-            NavigationFailed?.Invoke(
-                this,
-                new ErrorPageInfo(
-                    CurrentUrl,
-                    args.WebErrorStatus.ToString(),
-                    "Unable to reach this page",
-                    errorText));
+            if (CurrentSecurityInfo.HasCertificateError)
+            {
+                var certCode = CurrentSecurityInfo.ErrorStatusText ?? args.WebErrorStatus.ToString();
+                var certDetail =
+                    $"The site's TLS security certificate could not be verified ({certCode}).\n" +
+                    $"Subject: {CurrentSecurityInfo.Subject ?? "Unknown"} · Issuer: {CurrentSecurityInfo.Issuer ?? "Unknown"}";
+                _logger.LogWarning("TLS certificate blocked for {Target}: {Status}",
+                    LogSanitizer.SanitizeUrlForLog(CurrentUrl, _isPrivate), certCode);
+                NavigationFailed?.Invoke(
+                    this,
+                    new ErrorPageInfo(
+                        CurrentUrl,
+                        certCode,
+                        "Your connection is not private",
+                        certDetail));
+            }
+            else
+            {
+                var errorText = FormatWebError(args.WebErrorStatus);
+                _logger.LogWarning("Navigation failed for {Target}: {Status}", LogSanitizer.SanitizeUrlForLog(CurrentUrl, _isPrivate), args.WebErrorStatus);
+                NavigationFailed?.Invoke(
+                    this,
+                    new ErrorPageInfo(
+                        CurrentUrl,
+                        args.WebErrorStatus.ToString(),
+                        "Unable to reach this page",
+                        errorText));
+            }
         }
 
         StateChanged?.Invoke(this);
@@ -932,8 +966,11 @@ public sealed class WebView2TabHost : IDisposable
             if (string.IsNullOrWhiteSpace(subject)) subject = cert.DisplayName;
         }
 
-        bool isTopLevel = string.Equals(args.RequestUri, CurrentUrl, StringComparison.OrdinalIgnoreCase) ||
-                          string.Equals(args.RequestUri, _pendingUrl, StringComparison.OrdinalIgnoreCase);
+        var reqNorm = args.RequestUri?.TrimEnd('/');
+        var curNorm = CurrentUrl?.TrimEnd('/');
+        var pendNorm = _pendingUrl?.TrimEnd('/');
+        bool isTopLevel = (!string.IsNullOrEmpty(curNorm) && string.Equals(reqNorm, curNorm, StringComparison.OrdinalIgnoreCase)) ||
+                          (!string.IsNullOrEmpty(pendNorm) && string.Equals(reqNorm, pendNorm, StringComparison.OrdinalIgnoreCase));
 
         if (isTopLevel)
         {
@@ -948,7 +985,7 @@ public sealed class WebView2TabHost : IDisposable
             StateChanged?.Invoke(this);
         }
 
-        _privacyService.HandleCertificateErrorRequested(args, isTopLevel, _dispatcherQueue, _xamlRootProvider);
+        _privacyService.HandleCertificateErrorRequested(args, isTopLevel, _dispatcherQueue, _xamlRootProvider, _isPrivate, _profileName);
     }
 
     private void OnSecurityStateChanged(CoreWebView2 sender, CoreWebView2DevToolsProtocolEventReceivedEventArgs args)
@@ -1009,13 +1046,30 @@ public sealed class WebView2TabHost : IDisposable
                 }
             }
 
+            if (CurrentSecurityInfo.HasCertificateError)
+            {
+                return;
+            }
+
+            // Do not let deprecated Security.securityStateChanged downgrade an already-verified HTTPS
+            // visibleSecurityStateChanged ("secure" + valid certificate) to "neutral"/"unknown" unless mixed content was reported.
+            string effectiveState = secState;
+            if ((string.Equals(secState, "neutral", StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(secState, "unknown", StringComparison.OrdinalIgnoreCase)) &&
+                string.Equals(CurrentSecurityInfo.SecurityState, "secure", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(CurrentSecurityInfo.Issuer) &&
+                string.IsNullOrWhiteSpace(mixedWarn))
+            {
+                effectiveState = CurrentSecurityInfo.SecurityState;
+            }
+
             CurrentSecurityInfo = CurrentSecurityInfo with
             {
-                SecurityState = secState,
+                SecurityState = effectiveState,
                 Subject = subject,
                 Issuer = issuer,
                 ValidToUtc = validTo,
-                MixedContentWarning = mixedWarn
+                MixedContentWarning = mixedWarn ?? CurrentSecurityInfo.MixedContentWarning
             };
             StateChanged?.Invoke(this);
         }
@@ -1078,6 +1132,11 @@ public sealed class WebView2TabHost : IDisposable
                         mixedWarn = "Mixed HTTP subresource content detected on HTTPS page";
                     }
                 }
+            }
+
+            if (CurrentSecurityInfo.HasCertificateError && !string.Equals(secState, "secure", StringComparison.OrdinalIgnoreCase))
+            {
+                secState = "insecure-broken";
             }
 
             CurrentSecurityInfo = CurrentSecurityInfo with

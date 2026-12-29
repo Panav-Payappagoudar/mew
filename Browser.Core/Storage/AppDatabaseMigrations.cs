@@ -5,7 +5,7 @@ namespace Browser.Core.Storage;
 
 public static class AppDatabaseMigrations
 {
-    public const int LatestSchemaVersion = 3;
+    public const int LatestSchemaVersion = 4;
 
     public static IReadOnlyList<DatabaseMigration> All { get; } =
     [
@@ -16,7 +16,11 @@ public static class AppDatabaseMigrations
         new DatabaseMigration(
             3,
             "Add per-site zoom persistence table",
-            ApplyV3)
+            ApplyV3),
+        new DatabaseMigration(
+            4,
+            "Add manually managed Start Page quick_pins table",
+            ApplyV4)
     ];
 
     private static void ApplyV2(SqliteConnection conn, SqliteTransaction tx)
@@ -60,6 +64,24 @@ public static class AppDatabaseMigrations
                 origin TEXT PRIMARY KEY,
                 zoom_factor REAL NOT NULL,
                 updated_utc TEXT NOT NULL
+            );
+            """;
+        cmd.ExecuteNonQuery();
+    }
+
+    private static void ApplyV4(SqliteConnection conn, SqliteTransaction tx)
+    {
+        using var cmd = conn.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText =
+            """
+            CREATE TABLE IF NOT EXISTS quick_pins (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                url TEXT NOT NULL UNIQUE,
+                favicon_url TEXT NULL,
+                order_index INTEGER NOT NULL DEFAULT 0,
+                created_utc TEXT NOT NULL
             );
             """;
         cmd.ExecuteNonQuery();

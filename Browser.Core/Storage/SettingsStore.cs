@@ -53,7 +53,16 @@ public sealed class SettingsStore
 
         try
         {
-            return JsonSerializer.Deserialize<BrowserSettings>(raw) ?? new BrowserSettings();
+            var settings = JsonSerializer.Deserialize<BrowserSettings>(raw) ?? new BrowserSettings();
+            if (!raw.Contains("\"StartupBehavior\"", System.StringComparison.Ordinal) && !settings.RestoreLastSession)
+            {
+                settings.StartupBehavior = StartupBehavior.OpenNewTabPage;
+            }
+            if (!raw.Contains("\"SidebarMode\"", System.StringComparison.Ordinal) && !settings.IsSidebarExpanded)
+            {
+                settings.SidebarMode = SidebarBehaviorMode.AlwaysCollapsed;
+            }
+            return settings;
         }
         catch
         {

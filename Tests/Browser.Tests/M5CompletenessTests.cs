@@ -22,7 +22,7 @@ public class M5CompletenessTests : IDisposable
     {
         var db = new SqliteDatabase(Path.Combine(_tempDir, "zoom.db"), AppDatabaseMigrations.All);
         db.EnsureSchema();
-        Assert.Equal(3, db.GetSchemaVersion());
+        Assert.Equal(AppDatabaseMigrations.LatestSchemaVersion, db.GetSchemaVersion());
 
         var zoomStore = new SiteZoomStore(db);
         Assert.Null(zoomStore.GetZoom("https://docs.example.com/guide"));

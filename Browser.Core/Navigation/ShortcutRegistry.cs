@@ -153,6 +153,15 @@ public sealed record ShortcutBinding(
     KeyChord Chord,
     bool DeferToWebEditable = false);
 
+public sealed record ShortcutCatalogEntry(
+    BrowserShortcutCommand Command,
+    string Category,
+    string Label,
+    string DefaultChordDisplay,
+    string EffectiveChordDisplay,
+    bool IsCustomizable,
+    bool IsCustomized);
+
 public static class ShortcutRegistry
 {
     // Standard Win32 Virtual Key codes (identical to Windows.System.VirtualKey values)
@@ -265,7 +274,8 @@ public static class ShortcutRegistry
         int virtualKey,
         ShortcutModifiers modifiers,
         ShortcutFocusContext context,
-        string? configuredPaletteShortcut = null)
+        string? configuredPaletteShortcut = null,
+        IReadOnlyDictionary<string, string>? customShortcuts = null)
     {
         if (context is ShortcutFocusContext.ModalDialogOpen or ShortcutFocusContext.PopupMenuOpen)
         {
@@ -280,7 +290,42 @@ public static class ShortcutRegistry
             return BrowserShortcutCommand.OpenCommandPalette;
         }
 
+        // Check user-customized shortcuts first (respecting text-input protections)
+        if (customShortcuts is { Count: > 0 })
+        {
+            foreach (var kv in customShortcuts)
+            {
+                if (!Enum.TryParse<BrowserShortcutCommand>(kv.Key, ignoreCase: true, out var customCmd) ||
+                    customCmd is BrowserShortcutCommand.None or BrowserShortcutCommand.OpenCommandPalette)
+                {
+                    continue;
+                }
+
+                if (KeyChord.TryParse(kv.Value, out var customChord) &&
+                    customChord.VirtualKey == virtualKey &&
+                    customChord.Modifiers == modifiers)
+                {
+                    var defMeta = FixedBindings.FirstOrDefault(b => b.Command == customCmd);
+                    if (defMeta is { DeferToWebEditable: true } &&
+                        context is ShortcutFocusContext.WebPageEditable or ShortcutFocusContext.ShellTextInput or ShortcutFocusContext.FindBarInput)
+                    {
+                        return BrowserShortcutCommand.None;
+                    }
+                    return customCmd;
+                }
+            }
+        }
+
         if (!ChordMap.TryGetValue(new KeyChord(virtualKey, modifiers), out var binding))
+        {
+            return BrowserShortcutCommand.None;
+        }
+
+        // If the user rebound this command to a different chord, suppress the stale default unless re-bound elsewhere
+        if (customShortcuts is not null &&
+            customShortcuts.TryGetValue(binding.Command.ToString(), out var reboundRaw) &&
+            KeyChord.TryParse(reboundRaw, out var reboundChord) &&
+            reboundChord != binding.Chord)
         {
             return BrowserShortcutCommand.None;
         }
@@ -299,10 +344,168 @@ public static class ShortcutRegistry
         int virtualKey,
         ShortcutModifiers modifiers,
         bool isEditableFocused,
-        string? configuredPaletteShortcut = null)
+        string? configuredPaletteShortcut = null,
+        IReadOnlyDictionary<string, string>? customShortcuts = null)
     {
         var context = isEditableFocused ? ShortcutFocusContext.WebPageEditable : ShortcutFocusContext.WebPage;
-        return Resolve(virtualKey, modifiers, context, configuredPaletteShortcut) != BrowserShortcutCommand.None;
+        return Resolve(virtualKey, modifiers, context, configuredPaletteShortcut, customShortcuts) != BrowserShortcutCommand.None;
+    }
+
+    public static IReadOnlyList<ShortcutCatalogEntry> GetShortcutCatalog(
+        IReadOnlyDictionary<string, string>? customShortcuts = null,
+        string? configuredPaletteShortcut = null)
+    {
+        var items = new (BrowserShortcutCommand Cmd, string Category, string Label, string DefaultChord, bool Customizable)[]
+        {
+            (BrowserShortcutCommand.NewTab, "Tabs & Windows", "New Tab", "Ctrl+T", true),
+            (BrowserShortcutCommand.CloseTab, "Tabs & Windows", "Close Tab (or Window on Last Tab)", "Ctrl+W", true),
+            (BrowserShortcutCommand.ReopenClosedTab, "Tabs & Windows", "Reopen Closed Tab", "Ctrl+Shift+T", true),
+            (BrowserShortcutCommand.DuplicateTab, "Tabs & Windows", "Duplicate Active Tab", "Ctrl+Shift+D", true),
+            (BrowserShortcutCommand.NextTab, "Tabs & Windows", "Next Tab", "Ctrl+Tab", false),
+            (BrowserShortcutCommand.PreviousTab, "Tabs & Windows", "Previous Tab", "Ctrl+Shift+Tab", false),
+            (BrowserShortcutCommand.SwitchToTab1, "Tabs & Windows", "Switch to Tab 1..8 / 9 (Last)", "Ctrl+1..9", false),
+            (BrowserShortcutCommand.NewWindow, "Tabs & Windows", "New Window", "Ctrl+N", true),
+            (BrowserShortcutCommand.NewPrivateWindow, "Tabs & Windows", "New Private Window", "Ctrl+Shift+N", true),
+            (BrowserShortcutCommand.CloseWindow, "Tabs & Windows", "Close Window", "Ctrl+Shift+W", true),
+
+            (BrowserShortcutCommand.GoBack, "Navigation", "Back", "Alt+Left", true),
+            (BrowserShortcutCommand.GoForward, "Navigation", "Forward", "Alt+Right", true),
+            (BrowserShortcutCommand.Reload, "Navigation", "Reload Page", "Ctrl+R / F5", true),
+            (BrowserShortcutCommand.HardReload, "Navigation", "Hard Reload (Bypass Cache)", "Ctrl+Shift+R", true),
+            (BrowserShortcutCommand.GoHome, "Navigation", "Go Home", "Alt+Home", true),
+
+            (BrowserShortcutCommand.FocusAddressBar, "Address Bar", "Focus Address Bar", "Ctrl+L / Alt+D", true),
+            (BrowserShortcutCommand.FocusSearchBar, "Address Bar", "Search in Address Bar", "Ctrl+K / Ctrl+E", true),
+
+            (BrowserShortcutCommand.FindOnPage, "Page Actions", "Find in Page", "Ctrl+F", true),
+            (BrowserShortcutCommand.Print, "Page Actions", "Print Page", "Ctrl+P", true),
+            (BrowserShortcutCommand.SavePage, "Page Actions", "Save Page As", "Ctrl+S", true),
+            (BrowserShortcutCommand.OpenFile, "Page Actions", "Open Local File", "Ctrl+O", true),
+            (BrowserShortcutCommand.BookmarkPage, "Page Actions", "Bookmark Current Page", "Ctrl+D", true),
+            (BrowserShortcutCommand.OpenBookmarks, "Page Actions", "Open Bookmarks Manager", "Ctrl+Shift+O", true),
+            (BrowserShortcutCommand.ToggleBookmarksBar, "Page Actions", "Toggle Bookmarks Bar", "Ctrl+Shift+B", true),
+            (BrowserShortcutCommand.OpenHistory, "Page Actions", "Open History", "Ctrl+H", true),
+            (BrowserShortcutCommand.OpenDownloads, "Page Actions", "Open Downloads", "Ctrl+J", true),
+            (BrowserShortcutCommand.ClearBrowsingData, "Page Actions", "Clear Browsing Data", "Ctrl+Shift+Delete", true),
+
+            (BrowserShortcutCommand.ZoomIn, "Zoom", "Zoom In", "Ctrl++", false),
+            (BrowserShortcutCommand.ZoomOut, "Zoom", "Zoom Out", "Ctrl+-", false),
+            (BrowserShortcutCommand.ResetZoom, "Zoom", "Reset Zoom", "Ctrl+0", false),
+
+            (BrowserShortcutCommand.ToggleFullScreen, "Tools & Workspace", "Toggle Full Screen", "F11", true),
+            (BrowserShortcutCommand.ToggleSidebar, "Tools & Workspace", "Toggle Sidebar", "Ctrl+B", true),
+            (BrowserShortcutCommand.ToggleSplitView, "Tools & Workspace", "Toggle Split View", "Ctrl+\\", true),
+            (BrowserShortcutCommand.ToggleReaderMode, "Tools & Workspace", "Reader Mode", "Ctrl+Alt+R", true),
+            (BrowserShortcutCommand.OpenDevTools, "Tools & Workspace", "Developer Tools", "F12 / Ctrl+Shift+I", true),
+            (BrowserShortcutCommand.ViewPageSource, "Tools & Workspace", "View Page Source", "Ctrl+U", true),
+            (BrowserShortcutCommand.OpenSettings, "Tools & Workspace", "Open Settings", "Ctrl+,", true),
+            (BrowserShortcutCommand.OpenCommandPalette, "Tools & Workspace", "Open Command Palette", DefaultCommandPaletteShortcut, true),
+        };
+
+        var result = new List<ShortcutCatalogEntry>(items.Length);
+        foreach (var (cmd, cat, label, defChord, customOk) in items)
+        {
+            string eff = defChord;
+            bool isCustom = false;
+            if (cmd == BrowserShortcutCommand.OpenCommandPalette)
+            {
+                eff = NormalizeCommandPaletteShortcut(configuredPaletteShortcut);
+                isCustom = !string.Equals(eff, DefaultCommandPaletteShortcut, StringComparison.OrdinalIgnoreCase);
+            }
+            else if (customShortcuts is not null &&
+                     customShortcuts.TryGetValue(cmd.ToString(), out var raw) &&
+                     KeyChord.TryParse(raw, out var parsed))
+            {
+                eff = parsed.ToDisplayString();
+                isCustom = true;
+            }
+
+            result.Add(new ShortcutCatalogEntry(cmd, cat, label, defChord, eff, customOk, isCustom));
+        }
+
+        return result;
+    }
+
+    public static bool TryValidateCustomShortcut(
+        BrowserShortcutCommand command,
+        string? rawChord,
+        IReadOnlyDictionary<string, string>? existingCustomShortcuts,
+        string? configuredPaletteShortcut,
+        out string normalizedChord,
+        out string? error)
+    {
+        normalizedChord = string.Empty;
+        error = null;
+
+        if (!KeyChord.TryParse(rawChord, out var chord) || !IsValidCustomBindingChord(chord))
+        {
+            error = "Use a combination with Ctrl, Alt, or a function key (F2/F3/F5/F11/F12). Standard text editing keys (Ctrl+C/V/X/Z/A) cannot be overridden.";
+            return false;
+        }
+
+        normalizedChord = chord.ToDisplayString();
+
+        var paletteDisplay = NormalizeCommandPaletteShortcut(configuredPaletteShortcut);
+        if (command != BrowserShortcutCommand.OpenCommandPalette &&
+            KeyChord.TryParse(paletteDisplay, out var palChord) &&
+            palChord == chord)
+        {
+            error = $"'{normalizedChord}' is already assigned to Command Palette.";
+            return false;
+        }
+
+        if (existingCustomShortcuts is not null)
+        {
+            foreach (var kv in existingCustomShortcuts)
+            {
+                if (Enum.TryParse<BrowserShortcutCommand>(kv.Key, true, out var otherCmd) &&
+                    otherCmd != command &&
+                    KeyChord.TryParse(kv.Value, out var otherChord) &&
+                    otherChord == chord)
+                {
+                    error = $"'{normalizedChord}' is already assigned to {otherCmd}.";
+                    return false;
+                }
+            }
+        }
+
+        var existingDefault = FixedBindings.FirstOrDefault(b => b.Chord == chord && b.Command != command);
+        if (existingDefault is not null)
+        {
+            bool defaultWasRebound = existingCustomShortcuts is not null &&
+                existingCustomShortcuts.TryGetValue(existingDefault.Command.ToString(), out var rebound) &&
+                KeyChord.TryParse(rebound, out var rChord) &&
+                rChord != chord;
+            if (!defaultWasRebound)
+            {
+                error = $"'{normalizedChord}' conflicts with {existingDefault.Command}. Rebind or choose another key.";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsValidCustomBindingChord(KeyChord chord)
+    {
+        if (chord.Modifiers == ShortcutModifiers.Alt && chord.VirtualKey == VkSpace)
+        {
+            return false;
+        }
+
+        if (chord.Modifiers == ShortcutModifiers.None &&
+            chord.VirtualKey is not (VkF2 or VkF3 or VkF5 or VkF6 or VkF11 or VkF12))
+        {
+            return false;
+        }
+
+        if (chord.Modifiers == ShortcutModifiers.Control &&
+            chord.VirtualKey is 0x41 or 0x43 or 0x56 or 0x58 or 0x59 or 0x5A)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     public static IEnumerable<KeyChord> GetAllAcceleratorsToRegister(string? configuredPaletteShortcut = null)

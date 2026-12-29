@@ -35,6 +35,7 @@ public sealed class PrivacyService
     private readonly ILogger<PrivacyService> _logger;
     private readonly SemaphoreSlim _promptLock = new(1, 1);
     private readonly ConcurrentDictionary<(string Scope, string Origin, string Kind), string> _privateSessionPermissions = new();
+    private readonly ConcurrentDictionary<(string Scope, string Origin), string> _sessionAllowedUntrustedCerts = new();
 
     public PrivacyService(
         BrowserSettings settings,
@@ -230,58 +231,79 @@ public sealed class PrivacyService
         CoreWebView2ServerCertificateErrorDetectedEventArgs args,
         bool isTopLevel,
         DispatcherQueue dispatcher,
-        Func<XamlRoot?> xamlRootProvider)
+        Func<XamlRoot?> xamlRootProvider,
+        bool isPrivate = false,
+        string? privateScopeKey = null)
     {
-        if (!isTopLevel || xamlRootProvider() is null)
+        _ = dispatcher;
+        _ = xamlRootProvider;
+        var origin = SecurityNavigationPolicy.NormalizeOrigin(args.RequestUri);
+        var scope = isPrivate ? (privateScopeKey ?? "private") : "normal";
+        var certFingerprint = args.ServerCertificate?.ToPemEncoding() ??
+                              $"{args.ErrorStatus}|{args.ServerCertificate?.Subject}|{args.ServerCertificate?.Issuer}";
+
+        if (isTopLevel &&
+            origin is not null &&
+            _sessionAllowedUntrustedCerts.TryGetValue((scope, origin), out var allowedKey) &&
+            string.Equals(allowedKey, certFingerprint, StringComparison.Ordinal))
         {
-            args.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
+            args.Action = CoreWebView2ServerCertificateErrorAction.AlwaysAllow;
             return;
         }
 
-        var deferral = args.GetDeferral();
-        dispatcher.TryEnqueue(async () =>
+        // Fail closed by default: cancel immediately without stalling WebView2 in a modal deferral
+        // and never allow Escape / dialog dismissal to bypass TLS certificate validation.
+        args.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
+    }
+
+    public async Task<bool> ConfirmProceedUntrustedCertificateAsync(
+        string requestUri,
+        string? errorStatus,
+        string? subject,
+        string? issuer,
+        XamlRoot xamlRoot,
+        bool isPrivate = false,
+        string? privateScopeKey = null,
+        string? certKey = null)
+    {
+        await _promptLock.WaitAsync();
+        try
         {
-            await _promptLock.WaitAsync();
-            try
+            var detail = $"Connection to {requestUri} is not private.\n\n" +
+                         $"Error: {errorStatus ?? "Untrusted certificate"}\n" +
+                         $"Subject: {subject ?? "Unknown"}\n" +
+                         $"Issuer: {issuer ?? "Unknown"}";
+
+            var dialog = new ContentDialog
             {
-                var root = xamlRootProvider();
-                if (root is null)
+                Title = "Security Certificate Warning",
+                Content = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = "Go Back (Safe)",
+                SecondaryButtonText = "Proceed Anyway (Unsafe)",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = xamlRoot
+            };
+
+            var res = await dialog.ShowAsync();
+            // Strictly require explicit SecondaryButton confirmation; Escape/Cancel/Primary all fail closed.
+            if (res == ContentDialogResult.Secondary)
+            {
+                var origin = SecurityNavigationPolicy.NormalizeOrigin(requestUri);
+                if (origin is not null)
                 {
-                    args.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
-                    return;
+                    var scope = isPrivate ? (privateScopeKey ?? "private") : "normal";
+                    _sessionAllowedUntrustedCerts[(scope, origin)] = certKey ??
+                        $"{errorStatus}|{subject}|{issuer}";
                 }
-
-                var cert = args.ServerCertificate;
-                var detail = $"Connection to {args.RequestUri} is not private.\n\n" +
-                             $"Error: {args.ErrorStatus}\n" +
-                             $"Subject: {cert?.Subject ?? "Unknown"}\n" +
-                             $"Issuer: {cert?.Issuer ?? "Unknown"}";
-
-                var dialog = new ContentDialog
-                {
-                    Title = "Security Certificate Warning",
-                    Content = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap },
-                    PrimaryButtonText = "Go Back (Safe)",
-                    CloseButtonText = "Proceed Anyway (Unsafe)",
-                    DefaultButton = ContentDialogButton.Primary,
-                    XamlRoot = root
-                };
-
-                var res = await dialog.ShowAsync();
-                args.Action = res == ContentDialogResult.None
-                    ? CoreWebView2ServerCertificateErrorAction.AlwaysAllow
-                    : CoreWebView2ServerCertificateErrorAction.Cancel;
+                return true;
             }
-            catch
-            {
-                args.Action = CoreWebView2ServerCertificateErrorAction.Cancel;
-            }
-            finally
-            {
-                _promptLock.Release();
-                deferral.Complete();
-            }
-        });
+            return false;
+        }
+        finally
+        {
+            _promptLock.Release();
+        }
     }
 
     public async Task<IReadOnlyList<CoreWebView2Cookie>> GetCookiesForUrlAsync(CoreWebView2? core, string? url)
@@ -395,6 +417,7 @@ public sealed class PrivacyService
 
     public async Task ClearCertificateExceptionsAsync(CoreWebView2? core)
     {
+        _sessionAllowedUntrustedCerts.Clear();
         if (core is null) return;
         try
         {

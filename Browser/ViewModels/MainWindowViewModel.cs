@@ -16,8 +16,6 @@ using CommunityToolkit.Mvvm.Input;
 
 namespace Browser.ViewModels;
 
-public sealed record QuickPinItem(string Title, string Subtitle, string Url, string InitialGlyph);
-
 public sealed record CommandPaletteEntry(
     string Title,
     string Subtitle,
@@ -28,12 +26,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
 {
     private readonly BrowserSettings _settings;
     private readonly BookmarkStore _bookmarks;
+    private readonly QuickPinStore? _quickPinStore;
     private readonly HistoryStore _history;
     private readonly FilterEngine _filterEngine;
     private readonly AdBlockStore _adBlockStore;
     private readonly SitePermissionStore _permissionStore;
     private readonly WorkspaceManager _workspaceManager;
     private readonly OmniboxSuggestionService _suggestionsService;
+    private readonly FaviconCacheService? _faviconCache;
     private readonly Guid _windowId;
     private readonly WindowCoordinationCallbacks? _coordinator;
 
@@ -42,7 +42,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public SidebarViewModel Sidebar { get; }
     public SplitViewState SplitView { get; }
     public ObservableCollection<OmniboxSuggestion> Suggestions { get; } = [];
-    public ObservableCollection<QuickPinItem> QuickPins { get; } = [];
+    public ObservableCollection<QuickPinItemViewModel> QuickPins { get; } = [];
     public ObservableCollection<BookmarkEntry> BookmarksBarItems { get; } = [];
     public ObservableCollection<CommandPaletteEntry> PaletteItems { get; } = [];
 
@@ -118,6 +118,30 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool HasQuickPins { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasNoQuickPins { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShowQuickPinsSection { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool ShowHomeButton { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool ShowSidebarButton { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool ShowBookmarksButton { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool ShowHistoryButton { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool ShowDownloadsButton { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool ShowSplitViewButton { get; set; } = true;
 
     [ObservableProperty]
     public partial bool IsCommandPaletteOpen { get; set; }
@@ -269,16 +293,20 @@ public sealed partial class MainWindowViewModel : ObservableObject
         FilterEngine filterEngine,
         AdBlockStore adBlockStore,
         SitePermissionStore permissionStore,
-        WindowSessionContext sessionContext)
+        WindowSessionContext sessionContext,
+        QuickPinStore? quickPinStore = null,
+        FaviconCacheService? faviconCache = null)
     {
         _settings = settings;
         _bookmarks = bookmarks;
+        _quickPinStore = quickPinStore;
         _history = history;
         _filterEngine = filterEngine;
         _adBlockStore = adBlockStore;
         _permissionStore = permissionStore;
         _workspaceManager = sessionContext.WorkspaceManager;
         _suggestionsService = sessionContext.Suggestions;
+        _faviconCache = faviconCache;
         _windowId = sessionContext.WindowId;
         _coordinator = sessionContext.Coordinator;
         IsPrivateWindow = sessionContext.IsPrivateWindow;
@@ -289,6 +317,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
         ReaderFontSize = settings.ReaderFontSize;
         IsReaderDarkTheme = settings.ReaderDarkBackground;
         ShowBookmarksBar = settings.ShowBookmarksBar;
+        RefreshToolbarPreferences();
         CommandPaletteShortcutDisplay = ShortcutRegistry.NormalizeCommandPaletteShortcut(settings.CommandPaletteShortcut);
 
         SplitView.Changed += () =>
@@ -328,6 +357,13 @@ public sealed partial class MainWindowViewModel : ObservableObject
             return;
         }
 
+        if (parsed.Kind == ParsedInputKind.SearchQuery &&
+            !_settings.AddressBarSearchEnabled &&
+            !raw.TrimStart().StartsWith("? ", StringComparison.Ordinal))
+        {
+            return;
+        }
+
         if (parsed.Kind == ParsedInputKind.InternalUri &&
             parsed.TargetUri.StartsWith("mew://newtab", StringComparison.OrdinalIgnoreCase))
         {
@@ -357,18 +393,24 @@ public sealed partial class MainWindowViewModel : ObservableObject
 
     public void UpdateSuggestions(string query)
     {
+        Suggestions.Clear();
+        if (!_settings.SearchSuggestionsEnabled || string.IsNullOrWhiteSpace(query))
+        {
+            IsSuggestionsOpen = false;
+            return;
+        }
+
         var engine = SearchEngineRegistry.GetById(
             _settings.DefaultSearchEngineId,
             _settings.CustomSearchUrlTemplate);
         var hits = _suggestionsService.GetSuggestions(query, engine, _settings.HttpsUpgradeEnabled);
 
-        Suggestions.Clear();
         foreach (var item in hits)
         {
             Suggestions.Add(item);
         }
 
-        IsSuggestionsOpen = Suggestions.Count > 0 && !string.IsNullOrWhiteSpace(query);
+        IsSuggestionsOpen = Suggestions.Count > 0;
     }
 
     public async Task ActivateSuggestionAsync(OmniboxSuggestion suggestion)
@@ -494,6 +536,28 @@ public sealed partial class MainWindowViewModel : ObservableObject
         }
     }
 
+    public bool TryCloseActiveTabOrRequestWindowClose()
+    {
+        if (TabManager.ActiveTab is not { } tab) return false;
+        if (SplitView.IsEnabled && (SplitView.PrimaryTabId == tab.Id || SplitView.SecondaryTabId == tab.Id))
+        {
+            SplitView.Exit();
+        }
+        return TabManager.TryCloseTabOrRequestWindowClose(tab.Id);
+    }
+
+    public void RefreshToolbarPreferences()
+    {
+        ShowHomeButton = _settings.ShowHomeButtonOnToolbar;
+        ShowSidebarButton = _settings.ShowSidebarButtonOnToolbar;
+        ShowBookmarksButton = _settings.ShowBookmarksButtonOnToolbar;
+        ShowHistoryButton = _settings.ShowHistoryButtonOnToolbar;
+        ShowDownloadsButton = _settings.ShowDownloadsButtonOnToolbar;
+        ShowSplitViewButton = _settings.ShowSplitViewButtonOnToolbar;
+        ShowBookmarksBar = _settings.ShowBookmarksBar;
+        ShowQuickPinsSection = _settings.ShowQuickPinsOnStartPage;
+    }
+
     [RelayCommand]
     private void DuplicateActiveTab()
     {
@@ -571,7 +635,9 @@ public sealed partial class MainWindowViewModel : ObservableObject
     [RelayCommand]
     private async Task GoHomeAsync()
     {
-        var home = string.IsNullOrWhiteSpace(_settings.HomepageUrl) ? "mew://newtab" : _settings.HomepageUrl;
+        var home = _settings.HomeButtonOpensNewTab || string.IsNullOrWhiteSpace(_settings.HomepageUrl)
+            ? "mew://newtab"
+            : _settings.HomepageUrl;
         await SubmitAddressAsync(home);
     }
 
@@ -634,48 +700,91 @@ public sealed partial class MainWindowViewModel : ObservableObject
     public void RefreshQuickPins()
     {
         QuickPins.Clear();
-        var seenUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        void TryAddPin(string title, string url)
+        ShowQuickPinsSection = _settings.ShowQuickPinsOnStartPage;
+        if (_quickPinStore is null)
         {
-            if (QuickPins.Count >= 5 || string.IsNullOrWhiteSpace(url) || !seenUrls.Add(url))
-            {
-                return;
-            }
-
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
-                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
-            {
-                return;
-            }
-
-            var host = uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
-                ? uri.Host[4..]
-                : uri.Host;
-            var cleanTitle = string.IsNullOrWhiteSpace(title) || string.Equals(title, url, StringComparison.OrdinalIgnoreCase)
-                ? host
-                : title.Trim();
-            var glyph = string.IsNullOrWhiteSpace(cleanTitle) ? "M" : cleanTitle[..1].ToUpperInvariant();
-            QuickPins.Add(new QuickPinItem(cleanTitle, host, url, glyph));
+            HasQuickPins = false;
+            HasNoQuickPins = true;
+            return;
         }
 
-        foreach (var bm in _bookmarks.GetAll().Take(4))
+        foreach (var entry in _quickPinStore.GetAll())
         {
-            TryAddPin(bm.Title, bm.Url);
-        }
-
-        if (QuickPins.Count < 5)
-        {
-            foreach (var hist in _history.Search(null, 20)
-                .OrderByDescending(h => h.VisitCount)
-                .ThenByDescending(h => h.LastVisitedUtc))
+            var host = Uri.TryCreate(entry.Url, UriKind.Absolute, out var uri)
+                ? (uri.Host.StartsWith("www.", StringComparison.OrdinalIgnoreCase) ? uri.Host[4..] : uri.Host)
+                : entry.Url;
+            var vm = new QuickPinItemViewModel(entry.Id, entry.Title, host, entry.Url, entry.FaviconUrl);
+            if (_faviconCache is not null &&
+                (_faviconCache.TryGetCached(entry.FaviconUrl ?? entry.Url, out var cachedImg) ||
+                 _faviconCache.TryGetCached(entry.Url, out cachedImg)) &&
+                cachedImg is not null)
             {
-                TryAddPin(hist.Title, hist.Url);
-                if (QuickPins.Count >= 5) break;
+                vm.FaviconImage = cachedImg;
             }
+            QuickPins.Add(vm);
         }
 
         HasQuickPins = QuickPins.Count > 0;
+        HasNoQuickPins = QuickPins.Count == 0;
+        _ = LoadQuickPinFaviconsAsync();
+    }
+
+    public async Task LoadQuickPinFaviconsAsync()
+    {
+        if (_faviconCache is null || QuickPins.Count == 0) return;
+        foreach (var pin in QuickPins.ToList())
+        {
+            if (pin.HasFavicon) continue;
+            var (img, resolvedUrl) = await _faviconCache.FetchSiteFaviconAsync(pin.Url, pin.FaviconUrl);
+            if (img is not null)
+            {
+                pin.FaviconImage = img;
+                if (!string.IsNullOrWhiteSpace(resolvedUrl) &&
+                    !string.Equals(resolvedUrl, pin.FaviconUrl, StringComparison.Ordinal))
+                {
+                    pin.FaviconUrl = resolvedUrl;
+                    _quickPinStore?.UpdateFaviconUrl(pin.Id, resolvedUrl);
+                }
+            }
+        }
+    }
+
+    public bool TryAddQuickPin(string? title, string? url, out string? error)
+    {
+        if (_quickPinStore is null)
+        {
+            error = "Quick Pin storage unavailable.";
+            return false;
+        }
+        bool ok = _quickPinStore.TryAdd(title, url, out _, out error);
+        if (ok) RefreshQuickPins();
+        return ok;
+    }
+
+    public bool TryEditQuickPin(Guid id, string? title, string? url, out string? error)
+    {
+        if (_quickPinStore is null)
+        {
+            error = "Quick Pin storage unavailable.";
+            return false;
+        }
+        bool ok = _quickPinStore.TryUpdate(id, title, url, out error);
+        if (ok) RefreshQuickPins();
+        return ok;
+    }
+
+    public void RemoveQuickPin(Guid id)
+    {
+        _quickPinStore?.Remove(id);
+        RefreshQuickPins();
+    }
+
+    public void MoveQuickPin(Guid id, int delta)
+    {
+        if (_quickPinStore?.MoveByOffset(id, delta) == true)
+        {
+            RefreshQuickPins();
+        }
     }
 
     public void RefreshCommandPalette(string query)

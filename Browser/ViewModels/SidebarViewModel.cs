@@ -41,6 +41,15 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
     public partial bool IsExpanded { get; set; }
 
     [ObservableProperty]
+    public partial SidebarBehaviorMode BehaviorMode { get; set; } = SidebarBehaviorMode.AlwaysExpanded;
+
+    [ObservableProperty]
+    public partial int HoverCollapseDelayMs { get; set; } = 250;
+
+    [ObservableProperty]
+    public partial bool IsCompactTabs { get; set; }
+
+    [ObservableProperty]
     public partial bool HasPinnedTabs { get; set; }
 
     [ObservableProperty]
@@ -91,7 +100,16 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
         _isPrivateWindow = isPrivateWindow;
         _windowId = windowId;
         _coordinator = coordinator;
-        IsExpanded = settings.IsSidebarExpanded;
+        BehaviorMode = settings.SidebarMode;
+        HoverCollapseDelayMs = Math.Clamp(settings.SidebarHoverCollapseDelayMs, 50, 2000);
+        IsCompactTabs = settings.CompactTabRows;
+        IsExpanded = BehaviorMode switch
+        {
+            SidebarBehaviorMode.AlwaysExpanded => true,
+            SidebarBehaviorMode.AlwaysCollapsed => false,
+            SidebarBehaviorMode.ExpandOnHover => false,
+            _ => settings.IsSidebarExpanded
+        };
 
         _tabManager.TabsChanged += OnTabManagerTabsChanged;
         _tabManager.ActiveTabChanged += OnTabManagerActiveTabChanged;
@@ -172,11 +190,60 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
         _hookedDownloads.Clear();
     }
 
+    public void ApplySettings()
+    {
+        var previousMode = BehaviorMode;
+        BehaviorMode = _settings.SidebarMode;
+        HoverCollapseDelayMs = Math.Clamp(_settings.SidebarHoverCollapseDelayMs, 50, 2000);
+        IsCompactTabs = _settings.CompactTabRows;
+        bool nextExpanded = BehaviorMode switch
+        {
+            SidebarBehaviorMode.AlwaysExpanded => true,
+            SidebarBehaviorMode.AlwaysCollapsed => false,
+            SidebarBehaviorMode.ExpandOnHover => previousMode == SidebarBehaviorMode.ExpandOnHover ? IsExpanded : false,
+            _ => _settings.IsSidebarExpanded
+        };
+        SetExpandedVisualState(nextExpanded, persistPermanent: false);
+        foreach (var t in PinnedTabs) t.IsCompact = IsCompactTabs;
+        foreach (var row in RegularRows)
+        {
+            if (row is TabItemViewModel t) t.IsCompact = IsCompactTabs;
+        }
+    }
+
+    public void SetHoverExpanded(bool hovered)
+    {
+        if (BehaviorMode != SidebarBehaviorMode.ExpandOnHover)
+        {
+            return;
+        }
+        SetExpandedVisualState(hovered, persistPermanent: false);
+    }
+
     [RelayCommand]
     public void ToggleExpanded()
     {
-        IsExpanded = !IsExpanded;
-        _settings.IsSidebarExpanded = IsExpanded;
+        bool target = !IsExpanded;
+        if (BehaviorMode != SidebarBehaviorMode.ExpandOnHover)
+        {
+            _settings.IsSidebarExpanded = target;
+            _settings.SidebarMode = target
+                ? SidebarBehaviorMode.AlwaysExpanded
+                : SidebarBehaviorMode.AlwaysCollapsed;
+            BehaviorMode = _settings.SidebarMode;
+        }
+        SetExpandedVisualState(target, persistPermanent: BehaviorMode != SidebarBehaviorMode.ExpandOnHover);
+    }
+
+    private void SetExpandedVisualState(bool expanded, bool persistPermanent)
+    {
+        if (persistPermanent)
+        {
+            _settings.IsSidebarExpanded = expanded;
+        }
+
+        if (IsExpanded == expanded) return;
+        IsExpanded = expanded;
         OnPropertyChanged(nameof(SidebarWidth));
         foreach (var t in PinnedTabs) t.IsExpanded = IsExpanded;
         foreach (var row in RegularRows)
@@ -507,7 +574,11 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
         Dictionary<Guid, TabGroupModel> groups,
         Guid? activeId)
     {
-        var vm = new TabItemViewModel(model) { IsExpanded = IsExpanded };
+        var vm = new TabItemViewModel(model)
+        {
+            IsExpanded = IsExpanded,
+            IsCompact = IsCompactTabs
+        };
         groups.TryGetValue(model.GroupId ?? Guid.Empty, out var grp);
         vm.SyncFromModel(grp, model.Id == activeId);
         if (_tabFavicons.TryGetValue(model.Id, out var img))

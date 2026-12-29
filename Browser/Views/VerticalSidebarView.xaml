@@ -11,7 +11,7 @@
     <UserControl.Resources>
         <DataTemplate x:Key="SidebarTabTemplate" x:DataType="vm:TabItemViewModel">
             <Grid
-                Height="34"
+                Height="{x:Bind RowHeight, Mode=OneWay}"
                 Margin="6,1"
                 CornerRadius="{StaticResource ControlCornerRadius}"
                 Background="Transparent"
@@ -178,10 +178,15 @@
     </UserControl.Resources>
 
     <Border
+        x:Name="SidebarRootBorder"
         Width="{x:Bind ViewModel.SidebarWidth, Mode=OneWay}"
         Background="{ThemeResource SidebarBackgroundBrush}"
         BorderBrush="{ThemeResource HairlineBorderBrush}"
-        BorderThickness="0,0,1,0">
+        BorderThickness="0,0,1,0"
+        PointerEntered="SidebarRoot_PointerEntered"
+        PointerExited="SidebarRoot_PointerExited"
+        GotFocus="SidebarRoot_GotFocus"
+        LostFocus="SidebarRoot_LostFocus">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />

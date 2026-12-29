@@ -16,12 +16,19 @@ public sealed partial class VerticalSidebarView : UserControl
     private static readonly SolidColorBrush TransparentBrush = new(Microsoft.UI.Colors.Transparent);
     private Guid? _draggedTabId;
     private Func<ContentDialog, Task<ContentDialogResult>>? _modalDialogHost;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _collapseTimer;
+    private bool _isPointerInside;
+    private bool _hasFocusWithin;
+    private int _openFlyoutCount;
 
     public SidebarViewModel ViewModel { get; private set; } = null!;
 
     public VerticalSidebarView()
     {
         InitializeComponent();
+        _collapseTimer = DispatcherQueue.CreateTimer();
+        _collapseTimer.IsRepeating = false;
+        _collapseTimer.Tick += (_, _) => TryCollapseIfIdle();
     }
 
     public void Bind(SidebarViewModel viewModel, Func<ContentDialog, Task<ContentDialogResult>>? modalDialogHost = null)
@@ -37,6 +44,95 @@ public sealed partial class VerticalSidebarView : UserControl
             }
         };
         Bindings.Update();
+    }
+
+    private void SidebarRoot_PointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        _isPointerInside = true;
+        _collapseTimer?.Stop();
+        ViewModel?.SetHoverExpanded(true);
+    }
+
+    private void SidebarRoot_PointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        _isPointerInside = false;
+        ScheduleHoverCollapse();
+    }
+
+    private void SidebarRoot_GotFocus(object sender, RoutedEventArgs e)
+    {
+        _hasFocusWithin = true;
+        _collapseTimer?.Stop();
+        ViewModel?.SetHoverExpanded(true);
+    }
+
+    private void SidebarRoot_LostFocus(object sender, RoutedEventArgs e)
+    {
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (XamlRoot is null)
+            {
+                _hasFocusWithin = false;
+                ScheduleHoverCollapse();
+                return;
+            }
+            var focused = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+            bool inside = false;
+            while (focused is not null)
+            {
+                if (ReferenceEquals(focused, this))
+                {
+                    inside = true;
+                    break;
+                }
+                focused = VisualTreeHelper.GetParent(focused);
+            }
+            _hasFocusWithin = inside;
+            if (!inside)
+            {
+                ScheduleHoverCollapse();
+            }
+        });
+    }
+
+    private void ScheduleHoverCollapse()
+    {
+        if (ViewModel is null || ViewModel.BehaviorMode != Browser.Core.Core.SidebarBehaviorMode.ExpandOnHover)
+        {
+            return;
+        }
+        if (_collapseTimer is null) return;
+        _collapseTimer.Stop();
+        _collapseTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(ViewModel.HoverCollapseDelayMs, 50, 2000));
+        _collapseTimer.Start();
+    }
+
+    private void TryCollapseIfIdle()
+    {
+        if (ViewModel is null || ViewModel.BehaviorMode != Browser.Core.Core.SidebarBehaviorMode.ExpandOnHover)
+        {
+            return;
+        }
+        bool anyPopupOpen = XamlRoot is not null && VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0;
+        if (_isPointerInside || _hasFocusWithin || _openFlyoutCount > 0 || _draggedTabId is not null || anyPopupOpen)
+        {
+            return;
+        }
+        ViewModel.SetHoverExpanded(false);
+    }
+
+    private void TrackFlyoutLifecycle(MenuFlyout flyout)
+    {
+        flyout.Opening += (_, _) =>
+        {
+            _openFlyoutCount++;
+            _collapseTimer?.Stop();
+        };
+        flyout.Closed += (_, _) =>
+        {
+            _openFlyoutCount = Math.Max(0, _openFlyoutCount - 1);
+            ScheduleHoverCollapse();
+        };
     }
 
     private Task<ContentDialogResult> ShowDialogSerializedAsync(ContentDialog dialog)
@@ -56,6 +152,7 @@ public sealed partial class VerticalSidebarView : UserControl
         if (sender is not FrameworkElement anchor) return;
 
         var flyout = new MenuFlyout();
+        TrackFlyoutLifecycle(flyout);
         foreach (var space in ViewModel.Spaces)
         {
             var item = new ToggleMenuFlyoutItem
@@ -149,6 +246,7 @@ public sealed partial class VerticalSidebarView : UserControl
 
         e.Handled = true;
         var flyout = new MenuFlyout();
+        TrackFlyoutLifecycle(flyout);
 
         var toggle = new MenuFlyoutItem { Text = group.IsCollapsed ? "Expand Group" : "Collapse Group" };
         toggle.Click += (_, _) => ViewModel.ToggleGroupCollapsed(group.Id);
@@ -268,6 +366,7 @@ public sealed partial class VerticalSidebarView : UserControl
     private MenuFlyout BuildTabContextMenu(TabItemViewModel tab)
     {
         var flyout = new MenuFlyout();
+        TrackFlyoutLifecycle(flyout);
 
         var newTabBelow = new MenuFlyoutItem { Text = "New Tab Below" };
         newTabBelow.Click += (_, _) => ViewModel.CreateNewTabBelow(tab.Id);
@@ -402,6 +501,7 @@ public sealed partial class VerticalSidebarView : UserControl
         else
         {
             _draggedTabId = null;
+        ScheduleHoverCollapse();
             e.Cancel = true;
         }
     }
@@ -411,6 +511,7 @@ public sealed partial class VerticalSidebarView : UserControl
         if (_draggedTabId is { } movedId)
         {
             _draggedTabId = null;
+        ScheduleHoverCollapse();
             var tabsOnly = ViewModel.RegularRows.OfType<TabItemViewModel>().ToList();
             for (int i = 0; i < tabsOnly.Count; i++)
             {

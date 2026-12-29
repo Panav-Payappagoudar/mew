@@ -24,7 +24,8 @@
             x:Name="TitleBarGrid"
             Grid.Row="0"
             Background="{ThemeResource ShellBackgroundBrush}"
-            Visibility="{x:Bind ViewModel.IsChromeVisible, Mode=OneWay}">
+            Visibility="{x:Bind ViewModel.IsChromeVisible, Mode=OneWay}"
+            RightTapped="Toolbar_RightTapped">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="*" />
@@ -46,6 +47,7 @@
                     x:Name="SidebarToggleBtn"
                     Style="{StaticResource ToolbarIconButtonStyle}"
                     Command="{x:Bind ViewModel.Sidebar.ToggleExpandedCommand}"
+                    Visibility="{x:Bind ViewModel.ShowSidebarButton, Mode=OneWay}"
                     ToolTipService.ToolTip="Toggle Sidebar (Ctrl+B)"
                     AutomationProperties.Name="Toggle Sidebar">
                     <FontIcon Glyph="&#xE700;" FontSize="12" />
@@ -75,6 +77,15 @@
                     ToolTipService.ToolTip="Reload (Ctrl+R)"
                     AutomationProperties.Name="Reload">
                     <FontIcon x:Name="ReloadIcon" Glyph="&#xE72C;" FontSize="13" />
+                </Button>
+                <Button
+                    x:Name="HomeButton"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    Command="{x:Bind ViewModel.GoHomeCommand}"
+                    Visibility="{x:Bind ViewModel.ShowHomeButton, Mode=OneWay}"
+                    ToolTipService.ToolTip="Home (Alt+Home)"
+                    AutomationProperties.Name="Home">
+                    <FontIcon Glyph="&#xE80F;" FontSize="13" />
                 </Button>
             </StackPanel>
 
@@ -277,9 +288,37 @@
                 Margin="4,0,6,0"
                 VerticalAlignment="Center">
                 <Button
+                    x:Name="BookmarksToolbarBtn"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    Command="{x:Bind ViewModel.Sidebar.OpenBookmarksCommand}"
+                    Visibility="{x:Bind ViewModel.ShowBookmarksButton, Mode=OneWay}"
+                    ToolTipService.ToolTip="Bookmarks (Ctrl+Shift+O)"
+                    AutomationProperties.Name="Bookmarks">
+                    <FontIcon Glyph="&#xE728;" FontSize="12" />
+                </Button>
+                <Button
+                    x:Name="HistoryToolbarBtn"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    Command="{x:Bind ViewModel.Sidebar.OpenHistoryCommand}"
+                    Visibility="{x:Bind ViewModel.ShowHistoryButton, Mode=OneWay}"
+                    ToolTipService.ToolTip="History (Ctrl+H)"
+                    AutomationProperties.Name="History">
+                    <FontIcon Glyph="&#xE81C;" FontSize="12" />
+                </Button>
+                <Button
+                    x:Name="DownloadsToolbarBtn"
+                    Style="{StaticResource ToolbarIconButtonStyle}"
+                    Command="{x:Bind ViewModel.Sidebar.OpenDownloadsCommand}"
+                    Visibility="{x:Bind ViewModel.ShowDownloadsButton, Mode=OneWay}"
+                    ToolTipService.ToolTip="Downloads (Ctrl+J)"
+                    AutomationProperties.Name="Downloads">
+                    <FontIcon Glyph="&#xE896;" FontSize="12" />
+                </Button>
+                <Button
                     x:Name="SplitToggleBtn"
                     Style="{StaticResource ToolbarIconButtonStyle}"
                     Command="{x:Bind ViewModel.ToggleSplitWithNewTabCommand}"
+                    Visibility="{x:Bind ViewModel.ShowSplitViewButton, Mode=OneWay}"
                     ToolTipService.ToolTip="Toggle Split View (Ctrl+\)"
                     AutomationProperties.Name="Split View">
                     <FontIcon Glyph="&#xE89F;" FontSize="12" />
@@ -307,7 +346,7 @@
                             <MenuFlyoutItem Text="New Private Window (Ctrl+Shift+N)" Command="{x:Bind ViewModel.OpenNewPrivateWindowCommand}" />
                             <MenuFlyoutItem Text="Duplicate Tab (Ctrl+Shift+D)" Command="{x:Bind ViewModel.DuplicateActiveTabCommand}" />
                             <MenuFlyoutItem Text="Reopen Closed Tab (Ctrl+Shift+T)" Command="{x:Bind ViewModel.ReopenClosedTabCommand}" />
-                            <MenuFlyoutItem Text="Close Tab (Ctrl+W)" Command="{x:Bind ViewModel.CloseActiveTabCommand}" />
+                            <MenuFlyoutItem Text="Close Tab (Ctrl+W)" Click="MenuCloseTab_Click" />
                             <MenuFlyoutSeparator />
                             <MenuFlyoutItem Text="Find in Page (Ctrl+F)" Command="{x:Bind ViewModel.OpenFindBarCommand}" />
                             <MenuFlyoutItem Text="Reader Mode (Ctrl+Alt+R)" Command="{x:Bind ViewModel.ToggleReaderModeCommand}" />
@@ -596,60 +635,99 @@
                             </Border>
 
                             <StackPanel
-                                Spacing="8"
+                                Spacing="10"
                                 Margin="0,6,0,0"
-                                Visibility="{x:Bind ViewModel.HasQuickPins, Mode=OneWay}">
+                                Visibility="{x:Bind ViewModel.ShowQuickPinsSection, Mode=OneWay}">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock
+                                        Text="Shortcuts"
+                                        FontSize="11.5"
+                                        FontWeight="SemiBold"
+                                        Foreground="{ThemeResource TextMutedBrush}"
+                                        VerticalAlignment="Center" />
+                                    <Button
+                                        x:Name="AddQuickPinBtn"
+                                        Grid.Column="1"
+                                        Style="{StaticResource SubtleStripButtonStyle}"
+                                        Padding="8,4"
+                                        Click="AddQuickPinBtn_Click"
+                                        ToolTipService.ToolTip="Add website shortcut">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <FontIcon Glyph="&#xE710;" FontSize="11" />
+                                            <TextBlock Text="Add shortcut" FontSize="11.5" />
+                                        </StackPanel>
+                                    </Button>
+                                </Grid>
+
                                 <TextBlock
-                                    Text="Quick pins"
-                                    FontSize="11.5"
-                                    FontWeight="SemiBold"
+                                    Text="No shortcuts yet. Click '+ Add shortcut' to pin websites you choose."
+                                    FontSize="12"
                                     Foreground="{ThemeResource TextMutedBrush}"
-                                    HorizontalAlignment="Center" />
-                                <ItemsControl ItemsSource="{x:Bind ViewModel.QuickPins}">
-                                    <ItemsControl.ItemsPanel>
+                                    HorizontalAlignment="Center"
+                                    TextWrapping="Wrap"
+                                    Visibility="{x:Bind ViewModel.HasNoQuickPins, Mode=OneWay}" />
+
+                                <GridView
+                                    x:Name="QuickPinsGrid"
+                                    ItemsSource="{x:Bind ViewModel.QuickPins}"
+                                    SelectionMode="None"
+                                    IsItemClickEnabled="True"
+                                    ItemClick="QuickPinsGrid_ItemClick"
+                                    HorizontalAlignment="Center"
+                                    ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                    Visibility="{x:Bind ViewModel.HasQuickPins, Mode=OneWay}">
+                                    <GridView.ItemsPanel>
                                         <ItemsPanelTemplate>
-                                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" />
+                                            <ItemsWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="5" HorizontalAlignment="Center" />
                                         </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:QuickPinItem">
-                                            <Button
-                                                Width="112"
-                                                Padding="10,8"
+                                    </GridView.ItemsPanel>
+                                    <GridView.ItemContainerStyle>
+                                        <Style TargetType="GridViewItem">
+                                            <Setter Property="Margin" Value="4" />
+                                            <Setter Property="Padding" Value="0" />
+                                        </Style>
+                                    </GridView.ItemContainerStyle>
+                                    <GridView.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:QuickPinItemViewModel">
+                                            <Border
+                                                Width="108"
+                                                Padding="10,9"
                                                 CornerRadius="7"
                                                 Background="{ThemeResource SurfaceElevatedBrush}"
                                                 BorderBrush="{ThemeResource HairlineBorderBrush}"
                                                 BorderThickness="1"
-                                                Tag="{x:Bind Url}"
-                                                Click="QuickPin_Click"
-                                                PointerPressed="BackgroundLink_PointerPressed"
-                                                ToolTipService.ToolTip="{x:Bind Url}">
-                                                <StackPanel Spacing="4" HorizontalAlignment="Stretch">
-                                                    <Border
-                                                        Width="24"
-                                                        Height="24"
-                                                        CornerRadius="6"
-                                                        Background="{ThemeResource AccentSubtleBrush}"
-                                                        HorizontalAlignment="Center">
-                                                        <TextBlock
-                                                            Text="{x:Bind InitialGlyph}"
-                                                            FontSize="12"
-                                                            FontWeight="SemiBold"
-                                                            Foreground="{ThemeResource AccentBrush}"
-                                                            HorizontalAlignment="Center"
-                                                            VerticalAlignment="Center" />
-                                                    </Border>
+                                                PointerPressed="QuickPin_PointerPressed"
+                                                RightTapped="QuickPin_RightTapped"
+                                                ToolTipService.ToolTip="{x:Bind TooltipText, Mode=OneWay}">
+                                                <StackPanel Spacing="6" HorizontalAlignment="Stretch">
+                                                    <Grid Width="22" Height="22" HorizontalAlignment="Center">
+                                                        <Image
+                                                            Width="20"
+                                                            Height="20"
+                                                            Source="{x:Bind FaviconImage, Mode=OneWay}"
+                                                            Visibility="{x:Bind HasFavicon, Mode=OneWay}" />
+                                                        <FontIcon
+                                                            Glyph="&#xE774;"
+                                                            FontSize="16"
+                                                            Foreground="{ThemeResource TextSecondaryBrush}"
+                                                            Visibility="{x:Bind ShowFallbackIcon, Mode=OneWay}" />
+                                                    </Grid>
                                                     <TextBlock
-                                                        Text="{x:Bind Title}"
+                                                        Text="{x:Bind Title, Mode=OneWay}"
                                                         FontSize="11.5"
                                                         Foreground="{ThemeResource TextPrimaryBrush}"
                                                         TextTrimming="CharacterEllipsis"
+                                                        MaxLines="1"
                                                         HorizontalAlignment="Center" />
                                                 </StackPanel>
-                                            </Button>
+                                            </Border>
                                         </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                    </GridView.ItemTemplate>
+                                </GridView>
                             </StackPanel>
                         </StackPanel>
                     </Grid>
@@ -790,6 +868,12 @@
                             SelectionMode="Single"
                             IsItemClickEnabled="True"
                             ItemClick="SuggestionsList_ItemClick">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="0" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
                             <ListView.ItemTemplate>
                                 <DataTemplate x:DataType="nav:OmniboxSuggestion">
                                     <Grid Padding="10,6" ColumnSpacing="10">
@@ -867,6 +951,12 @@
                                     SelectionMode="Single"
                                     IsItemClickEnabled="True"
                                     ItemClick="CommandPaletteList_ItemClick">
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem">
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Padding" Value="0" />
+                                        </Style>
+                                    </ListView.ItemContainerStyle>
                                     <ListView.ItemTemplate>
                                         <DataTemplate x:DataType="vm:CommandPaletteEntry">
                                             <Grid Padding="10,7" ColumnSpacing="10">

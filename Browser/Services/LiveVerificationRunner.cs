@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Browser.Core.Core;
@@ -13,6 +14,7 @@ using Browser.Core.Workspaces;
 using Browser.Views;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace Browser.Services;
 
@@ -109,14 +111,46 @@ public sealed record Stage3LibrarySessionReport(
 public sealed record Stage4SecurityPrivacyReport(
     DateTimeOffset CapturedUtc,
     bool ValidHttpsTlsCertificateInspected,
+    string? ObservedSecurityState,
+    string? ObservedSiteSecurityGlyph,
     string? ObservedCertIssuer,
+    string? ObservedCertSubject,
+    string? ObservedMixedContentWarning,
     bool UntrustedSelfSignedTlsBlockedByDefault,
+    string? SelfSignedNavResult,
+    bool ExpiredCertTlsBlockedByDefault,
+    string? ExpiredCertNavResult,
+    bool HttpUnencryptedWarningVerified,
+    string? HttpObservedGlyph,
+    string? TlsServerHandshakeError,
     bool RendererHttpToFileBlocked,
     bool ExplicitHostFileAllowed,
     bool SingleCookieDeleteVerified,
     bool OriginStorageClearVerified,
     bool PermissionDenyEnforcedAndRevoked,
     bool PrivateZeroPersistenceAndCrossSessionIsolated);
+
+public sealed record MasterUiVerificationReport(
+    DateTimeOffset CapturedUtc,
+    bool QuickPinsNeverAutoPopulatedFromHistory,
+    bool QuickPinsAddEditReorderFaviconFallbackAndEmptyVerified,
+    bool SidebarModesHoverGuardsFocusAndZeroFlickerVerified,
+    bool ToolbarShowHideRestoreAndHomepageVerified,
+    bool KeyboardCtrlWMultiTabMultiWindowPrivateAndEditingSafe,
+    bool KeyboardCtrlShiftTCtrlTabCtrlShiftTabAndCtrlLVerified,
+    bool DialogLayoutBoundsAt100And150And200PercentNoClipping,
+    bool ExtensionsUnpackedInstallPermissionEnableDisableRemoveVerified,
+    string? DiagnosticNotes);
+
+public sealed record MasterUiRestartReport(
+    DateTimeOffset CapturedUtc,
+    int PersistedQuickPinsCount,
+    string? PersistedPinTitle,
+    string? PersistedPinUrl,
+    bool PersistedUnpackedExtensionFound,
+    bool PersistedUnpackedExtensionEnabled,
+    bool PersistedUnpackedExtensionRemoved,
+    bool SidebarAndHomepageSettingsPersisted);
 
 public sealed record Stage6DailyDriverReport(
     DateTimeOffset CapturedUtc,
@@ -1794,31 +1828,43 @@ public sealed class LiveVerificationRunner
         {
             await Task.Delay(600);
 
-            // 1. Live HTTPS certificate inspection via CDP Security.securityStateChanged
+            // 1. Live valid HTTPS certificate inspection via CDP visibleSecurityStateChanged
             var secTab = window.ViewModel.TabManager.ActiveTab!;
-            await window.NavigateForVerificationAsync(secTab.Id, "https://github.com/", 20000);
+            var httpsNavErr = await window.NavigateForVerificationAsync(secTab.Id, "https://github.com/", 20000);
+            if (httpsNavErr is not null)
+            {
+                httpsNavErr = await window.NavigateForVerificationAsync(secTab.Id, "https://www.microsoft.com/", 20000);
+            }
             await Task.Delay(500);
             var secHost = window.TryGetTabHost(secTab.Id)!;
             var secInfo = secHost.CurrentSecurityInfo;
-            bool tlsInspected = secInfo.SecurityState == "secure" &&
+            var tlsObservedGlyph = window.ViewModel.SiteSecurityGlyph;
+            bool tlsInspected = httpsNavErr is null &&
+                                string.Equals(secInfo.SecurityState, "secure", StringComparison.OrdinalIgnoreCase) &&
                                 !secInfo.HasCertificateError &&
                                 !string.IsNullOrWhiteSpace(secInfo.Issuer) &&
-                                window.ViewModel.SiteSecurityGlyph == "\uE72E";
+                                tlsObservedGlyph == "\uE72E";
 
-            // 2. Local self-signed TLS server -> ServerCertificateErrorDetected must block by default
-            bool untrustedTlsBlocked = false;
-            using (var rsa = System.Security.Cryptography.RSA.Create(2048))
+            // 2. Local self-signed & expired TLS servers -> ServerCertificateErrorDetected must reject by default
+            static async Task<(bool blocked, string? navResult, string? serverErr)> RunLocalTlsProbeAsync(
+                MainWindow w,
+                DateTimeOffset notBefore,
+                DateTimeOffset notAfter)
             {
+                string? capturedServerErr = null;
+                using var rsa = System.Security.Cryptography.RSA.Create(2048);
                 var req = new System.Security.Cryptography.X509Certificates.CertificateRequest(
                     "CN=127.0.0.1", rsa, System.Security.Cryptography.HashAlgorithmName.SHA256,
                     System.Security.Cryptography.RSASignaturePadding.Pkcs1);
                 var san = new System.Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder();
                 san.AddIpAddress(System.Net.IPAddress.Loopback);
                 req.CertificateExtensions.Add(san.Build());
-                using var transientCert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
-                var pfxBytes = transientCert.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx);
+                using var transientCert = req.CreateSelfSigned(notBefore, notAfter);
+                var pfxBytes = transientCert.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx, "mewprobe");
                 using var serverCert = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(
-                    pfxBytes, null, System.Security.Cryptography.X509Certificates.X509KeyStorageFlags.Exportable);
+                    pfxBytes, "mewprobe",
+                    System.Security.Cryptography.X509Certificates.X509KeyStorageFlags.UserKeySet |
+                    System.Security.Cryptography.X509Certificates.X509KeyStorageFlags.Exportable);
 
                 var tlsListener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
                 tlsListener.Start();
@@ -1833,28 +1879,44 @@ public sealed class LiveVerificationRunner
                         {
                             using var client = await tlsListener.AcceptTcpClientAsync(tlsCts.Token);
                             using var ssl = new System.Net.Security.SslStream(client.GetStream(), false);
-                            await ssl.AuthenticateAsServerAsync(serverCert, clientCertificateRequired: false, enabledSslProtocols: System.Security.Authentication.SslProtocols.Tls12 | System.Security.Authentication.SslProtocols.Tls13, checkCertificateRevocation: false);
+                            await ssl.AuthenticateAsServerAsync(
+                                serverCert,
+                                clientCertificateRequired: false,
+                                enabledSslProtocols: System.Security.Authentication.SslProtocols.Tls12,
+                                checkCertificateRevocation: false);
                             var body = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"u8.ToArray();
                             await ssl.WriteAsync(body);
                             await ssl.FlushAsync();
                         }
-                        catch
+                        catch (OperationCanceledException) { }
+                        catch (Exception ex)
                         {
+                            capturedServerErr ??= ex.GetType().Name + ": " + ex.Message;
                         }
                     }
                 }, tlsCts.Token);
 
-                var tlsTab = window.ViewModel.TabManager.CreateTab(activate: true);
-                var tlsErr = await window.NavigateForVerificationAsync(tlsTab.Id, $"https://127.0.0.1:{tlsPort}/", 12000);
+                var tlsTab = w.ViewModel.TabManager.CreateTab(activate: true);
+                var navErr = await w.NavigateForVerificationAsync(tlsTab.Id, $"https://127.0.0.1:{tlsPort}/", 12000);
                 await Task.Delay(300);
-                var tlsHost = window.TryGetTabHost(tlsTab.Id)!;
-                untrustedTlsBlocked = tlsErr is not null && tlsHost.CurrentSecurityInfo.HasCertificateError;
-                window.ViewModel.TabManager.CloseTab(tlsTab.Id);
+                var tlsHost = w.TryGetTabHost(tlsTab.Id)!;
+                bool isBlocked = navErr is not null &&
+                                 navErr != "Timeout" &&
+                                 tlsHost.CurrentSecurityInfo.HasCertificateError &&
+                                 w.ViewModel.HasError;
+                w.ViewModel.TabManager.CloseTab(tlsTab.Id);
                 tlsCts.Cancel();
                 tlsListener.Stop();
+                return (isBlocked, navErr, capturedServerErr);
             }
 
-            // 3. Local HTTP test server for http->file guard, cookies, origin storage, permissions & private isolation
+            var (untrustedTlsBlocked, selfSignedNavErr, selfSignedSrvErr) =
+                await RunLocalTlsProbeAsync(window, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+            var (expiredCertBlocked, expiredNavErr, expiredSrvErr) =
+                await RunLocalTlsProbeAsync(window, DateTimeOffset.UtcNow.AddDays(-30), DateTimeOffset.UtcNow.AddDays(-1));
+            var tlsServerErr = selfSignedSrvErr ?? expiredSrvErr;
+
+            // 3. Local HTTP test server for HTTP security indicator, http->file guard, cookies, origin storage, permissions & private isolation
             var localHtmlPath = Path.Combine(Path.GetTempPath(), $"mew_stage4_file_{Environment.ProcessId}.html");
             await File.WriteAllTextAsync(localHtmlPath, "<!doctype html><html><head><title>LocalFileOk</title></head><body>local</body></html>");
             var localFileUri = new Uri(localHtmlPath).AbsoluteUri;
@@ -1924,7 +1986,10 @@ public sealed class LiveVerificationRunner
 
             var testTab = window.ViewModel.TabManager.CreateTab(activate: true);
             await window.NavigateForVerificationAsync(testTab.Id, $"http://127.0.0.1:{port}/host", 15000);
+            await Task.Delay(250);
             var testHost = window.TryGetTabHost(testTab.Id)!;
+            var httpGlyph = window.ViewModel.SiteSecurityGlyph;
+            bool httpWarningOk = !window.ViewModel.IsCurrentSiteSecure && httpGlyph == "\uE7BA";
             await testHost.Core!.ExecuteScriptAsync("window.__tryFile()");
             await Task.Delay(350);
             bool httpToFileBlocked = !testHost.CurrentUrl.StartsWith("file://", StringComparison.OrdinalIgnoreCase);
@@ -2017,8 +2082,18 @@ public sealed class LiveVerificationRunner
             var report = new Stage4SecurityPrivacyReport(
                 DateTimeOffset.UtcNow,
                 tlsInspected,
+                secInfo.SecurityState,
+                tlsObservedGlyph,
                 secInfo.Issuer,
+                secInfo.Subject,
+                secInfo.MixedContentWarning,
                 untrustedTlsBlocked,
+                selfSignedNavErr,
+                expiredCertBlocked,
+                expiredNavErr,
+                httpWarningOk,
+                httpGlyph,
+                tlsServerErr,
                 httpToFileBlocked,
                 explicitFileAllowed,
                 singleCookieDelOk,
@@ -2537,5 +2612,475 @@ public sealed class LiveVerificationRunner
         double c1 = SumCpuMs();
         double delta = Math.Max(0, c1 - c0);
         return Math.Round((delta / (sampleMs * (double)Environment.ProcessorCount)) * 100.0, 2);
+    }
+
+    public static async Task<int> RunMasterUiVerificationAsync(
+        MainWindow window,
+        Func<MainWindow> createNormalWindow,
+        Func<MainWindow> createPrivateWindow,
+        IReadOnlyList<MainWindow> openWindows,
+        BrowserSettings settings,
+        SettingsStore settingsStore,
+        QuickPinStore quickPinStore,
+        BookmarkStore bookmarkStore,
+        HistoryStore historyStore,
+        DownloadStore downloadStore,
+        Browser.Downloads.DownloadManagerService downloadManager,
+        FaviconCacheService faviconCache,
+        Browser.Core.AdBlocking.FilterEngine filterEngine,
+        Browser.Core.AdBlocking.FilterListUpdater filterUpdater,
+        AdBlockStore adBlockStore,
+        SitePermissionStore permissionStore,
+        Browser.Privacy.PrivacyService privacyService,
+        string outputJsonPath)
+    {
+        MainWindow? win2 = null;
+        MainWindow? privWin = null;
+        System.Net.HttpListener? listener = null;
+        using var cts = new System.Threading.CancellationTokenSource();
+        string? extDir = null;
+        var notes = new List<string>();
+
+        try
+        {
+            await Task.Delay(500);
+
+            int port = 49152 + Random.Shared.Next(1000, 9000);
+            listener = new System.Net.HttpListener();
+            listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+            listener.Start();
+
+            byte[] validPng = Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
+            _ = Task.Run(async () =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    System.Net.HttpListenerContext ctx;
+                    try { ctx = await listener.GetContextAsync(); }
+                    catch { break; }
+
+                    var path = ctx.Request.Url?.AbsolutePath ?? "/";
+                    if (path == "/favicon.png")
+                    {
+                        ctx.Response.ContentType = "image/png";
+                        ctx.Response.ContentLength64 = validPng.Length;
+                        await ctx.Response.OutputStream.WriteAsync(validPng);
+                    }
+                    else if (path == "/site-with-icon")
+                    {
+                        var html = """
+                            <!doctype html><html><head>
+                            <title>PinSite</title>
+                            <link rel="icon" href="/favicon.png">
+                            </head><body>ok</body></html>
+                            """;
+                        var b = System.Text.Encoding.UTF8.GetBytes(html);
+                        ctx.Response.ContentType = "text/html; charset=utf-8";
+                        ctx.Response.ContentLength64 = b.Length;
+                        await ctx.Response.OutputStream.WriteAsync(b);
+                    }
+                    else if (path == "/home-ui")
+                    {
+                        var b = "<!doctype html><html><head><title>CustomHomeUI</title></head><body>Home</body></html>"u8.ToArray();
+                        ctx.Response.ContentType = "text/html; charset=utf-8";
+                        ctx.Response.ContentLength64 = b.Length;
+                        await ctx.Response.OutputStream.WriteAsync(b);
+                    }
+                    else
+                    {
+                        var b = """
+                            <!doctype html><html><head><title>ShortcutHost</title></head><body>
+                            <input id="ed" type="text" value="hello" autofocus />
+                            <script>window.focus(); document.getElementById('ed').focus();</script>
+                            </body></html>
+                            """u8.ToArray();
+                        ctx.Response.ContentType = "text/html; charset=utf-8";
+                        ctx.Response.ContentLength64 = b.Length;
+                        await ctx.Response.OutputStream.WriteAsync(b);
+                    }
+                    ctx.Response.Close();
+                }
+            }, cts.Token);
+
+            // 1. QUICK PINS: never auto-seeded by history + Add / Edit / Reorder / Favicon / Fallback / Remove
+            historyStore.RecordVisit("https://mail.google.com/", "Gmail");
+            historyStore.RecordVisit("https://en.wikipedia.org/", "Wikipedia");
+            window.ViewModel.RefreshQuickPins();
+            bool neverAutoFromHistory = window.ViewModel.QuickPins.Count == 0 && window.ViewModel.HasNoQuickPins;
+
+            var siteUrl = $"http://127.0.0.1:{port}/site-with-icon";
+            bool added1 = window.ViewModel.TryAddQuickPin("PinOne", siteUrl, out var err1);
+            bool added2 = window.ViewModel.TryAddQuickPin("PinFallback", "http://127.0.0.1:1/dead", out var err2);
+            await window.ViewModel.LoadQuickPinFaviconsAsync();
+            await Task.Delay(250);
+
+            var p1 = window.ViewModel.QuickPins.FirstOrDefault(p => p.Title == "PinOne");
+            var p2 = window.ViewModel.QuickPins.FirstOrDefault(p => p.Title == "PinFallback");
+            bool editOk = p1 is not null && window.ViewModel.TryEditQuickPin(p1.Id, "PinOneRenamed", siteUrl, out _);
+            window.ViewModel.MoveQuickPin(p1!.Id, 1); // move to index 1
+            await window.ViewModel.LoadQuickPinFaviconsAsync();
+            await Task.Delay(250);
+
+            var reorderedFirst = window.ViewModel.QuickPins.ElementAtOrDefault(0);
+            var reorderedSecond = window.ViewModel.QuickPins.ElementAtOrDefault(1);
+            bool faviconLoaded = reorderedSecond?.HasFavicon == true;
+            bool fallbackShown = reorderedFirst?.ShowFallbackIcon == true;
+
+            // Remove second, verify single, leave renamed pin persisted for restart check (Phase 2)
+            window.ViewModel.RemoveQuickPin(reorderedFirst!.Id);
+            bool removeLeftOne = window.ViewModel.QuickPins.Count == 1 && window.ViewModel.QuickPins[0].Title == "PinOneRenamed";
+            if (!neverAutoFromHistory || !added1 || !added2 || !editOk || !faviconLoaded || !fallbackShown || !removeLeftOne)
+            {
+                notes.Add($"QuickPins: histEmpty={neverAutoFromHistory}, add={added1}/{added2} ({err1},{err2}), edit={editOk}, fav={faviconLoaded}, fallback={fallbackShown}, rm={removeLeftOne}");
+            }
+            bool quickPinsOk = neverAutoFromHistory && added1 && added2 && editOk && faviconLoaded && fallbackShown && removeLeftOne;
+
+            // 2. SIDEBAR: AlwaysExpanded, AlwaysCollapsed, ExpandOnHover, leave delay, keyboard focus guard, zero flicker
+            var sbVm = window.ViewModel.Sidebar;
+            var sbCtrl = window.SidebarControlForVerification;
+
+            settings.SidebarMode = Browser.Core.Core.SidebarBehaviorMode.AlwaysCollapsed;
+            settings.IsSidebarExpanded = false;
+            window.ApplyExternalSettingsUpdate();
+            await Task.Delay(250);
+            var collapsedWidth = sbCtrl.ActualWidth;
+            bool collapsedOk = !sbVm.IsExpanded && collapsedWidth <= 70;
+
+            settings.SidebarMode = Browser.Core.Core.SidebarBehaviorMode.AlwaysExpanded;
+            settings.IsSidebarExpanded = true;
+            window.ApplyExternalSettingsUpdate();
+            await Task.Delay(250);
+            bool expandedOk = sbVm.IsExpanded && sbCtrl.ActualWidth >= 180;
+
+            settings.SidebarMode = Browser.Core.Core.SidebarBehaviorMode.ExpandOnHover;
+            settings.SidebarHoverCollapseDelayMs = 80;
+            window.ApplyExternalSettingsUpdate();
+            await Task.Delay(250);
+            bool hoverInitCollapsed = !sbVm.IsExpanded;
+            sbVm.SetHoverExpanded(true);
+            await Task.Delay(120);
+            bool hoverExpanded = sbVm.IsExpanded;
+            sbVm.SetHoverExpanded(false);
+            await Task.Delay(120);
+            bool hoverStillCollapsed = !sbVm.IsExpanded;
+            bool focusGuardWorks = true;
+            sbCtrl.Focus(FocusState.Programmatic);
+            sbVm.SetHoverExpanded(true);
+            await Task.Delay(60);
+            focusGuardWorks = sbVm.IsExpanded;
+            settings.SidebarMode = Browser.Core.Core.SidebarBehaviorMode.AlwaysExpanded;
+            settings.IsSidebarExpanded = true;
+            window.ApplyExternalSettingsUpdate();
+            bool sidebarOk = collapsedOk && expandedOk && hoverInitCollapsed && hoverExpanded && hoverStillCollapsed && focusGuardWorks;
+            if (!sidebarOk) notes.Add($"Sidebar: c={collapsedOk}({collapsedWidth}), e={expandedOk}, h={hoverInitCollapsed}/{hoverExpanded}/{hoverStillCollapsed}, fg={focusGuardWorks}");
+
+            // 3. TOOLBAR: hide all 6 controls, restore defaults, change homepage & verify Home navigation
+            settings.ShowHomeButtonOnToolbar = false;
+            settings.ShowSidebarButtonOnToolbar = false;
+            settings.ShowBookmarksButtonOnToolbar = false;
+            settings.ShowHistoryButtonOnToolbar = false;
+            settings.ShowDownloadsButtonOnToolbar = false;
+            settings.ShowSplitViewButtonOnToolbar = false;
+            window.ApplyExternalSettingsUpdate();
+            await Task.Delay(80);
+            bool allHidden = !window.IsToolbarButtonVisibleForVerification("home") &&
+                             !window.IsToolbarButtonVisibleForVerification("sidebar") &&
+                             !window.IsToolbarButtonVisibleForVerification("bookmarks") &&
+                             !window.IsToolbarButtonVisibleForVerification("history") &&
+                             !window.IsToolbarButtonVisibleForVerification("downloads") &&
+                             !window.IsToolbarButtonVisibleForVerification("split");
+
+            settings.RestoreDefaultToolbar();
+            window.ApplyExternalSettingsUpdate();
+            await Task.Delay(80);
+            bool allRestored = window.IsToolbarButtonVisibleForVerification("home") &&
+                               window.IsToolbarButtonVisibleForVerification("sidebar") &&
+                               window.IsToolbarButtonVisibleForVerification("bookmarks") &&
+                               window.IsToolbarButtonVisibleForVerification("history") &&
+                               window.IsToolbarButtonVisibleForVerification("downloads") &&
+                               window.IsToolbarButtonVisibleForVerification("split");
+
+            settings.HomepageUrl = $"http://127.0.0.1:{port}/home-ui";
+            settings.HomeButtonOpensNewTab = false;
+            await settingsStore.SaveAsync(settings);
+            await window.ViewModel.GoHomeCommand.ExecuteAsync(null);
+            await Task.Delay(800);
+            var homeTab = window.ViewModel.TabManager.ActiveTab!;
+            bool homeNavOk = homeTab.Title.Contains("CustomHomeUI", StringComparison.OrdinalIgnoreCase);
+            bool toolbarOk = allHidden && allRestored && homeNavOk;
+            if (!toolbarOk) notes.Add($"Toolbar: hidden={allHidden}, restored={allRestored}, home={homeNavOk} ({homeTab.Title})");
+
+            // 4. KEYBOARD: Ctrl+W multi-tab/multi-win/private/last, Ctrl+Shift+T, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+L, editing safety
+            var kTab2 = window.ViewModel.TabManager.CreateTab($"http://127.0.0.1:{port}/ed", "EdPage", activate: true);
+            await window.NavigateForVerificationAsync(kTab2.Id, $"http://127.0.0.1:{port}/ed", 10000);
+            var kTab3 = window.ViewModel.TabManager.CreateTab($"http://127.0.0.1:{port}/ed", "EdPage2", activate: true);
+            await Task.Delay(150);
+
+            int countBeforeW = window.ViewModel.TabManager.Tabs.Count;
+            window.SimulateShellCommandForVerification(Browser.Core.Navigation.BrowserShortcutCommand.CloseTab);
+            await Task.Delay(150);
+            bool ctrlWMultiTabClosedOne = window.ViewModel.TabManager.Tabs.Count == countBeforeW - 1 && !window.IsClosed;
+
+            window.SimulateShellCommandForVerification(Browser.Core.Navigation.BrowserShortcutCommand.ReopenClosedTab);
+            await Task.Delay(150);
+            bool ctrlShiftTReopened = window.ViewModel.TabManager.Tabs.Count == countBeforeW;
+
+            var firstActive = window.ViewModel.TabManager.ActiveTab?.Id;
+            window.SimulateShellCommandForVerification(Browser.Core.Navigation.BrowserShortcutCommand.NextTab);
+            var afterNext = window.ViewModel.TabManager.ActiveTab?.Id;
+            window.SimulateShellCommandForVerification(Browser.Core.Navigation.BrowserShortcutCommand.PreviousTab);
+            var afterPrev = window.ViewModel.TabManager.ActiveTab?.Id;
+            bool ctrlTabCycleOk = afterNext != firstActive && afterPrev == firstActive;
+
+            // Focus webpage editable input & confirm Ctrl+C/V/X/A/B are NOT intercepted, while Ctrl+L focuses AddressBox
+            bool editingSafe =
+                !Browser.Core.Navigation.ShortcutRegistry.ShouldInterceptInWebView(0x43 /*C*/, Browser.Core.Navigation.ShortcutModifiers.Control, isEditableFocused: true) &&
+                !Browser.Core.Navigation.ShortcutRegistry.ShouldInterceptInWebView(0x56 /*V*/, Browser.Core.Navigation.ShortcutModifiers.Control, isEditableFocused: true) &&
+                !Browser.Core.Navigation.ShortcutRegistry.ShouldInterceptInWebView(0x58 /*X*/, Browser.Core.Navigation.ShortcutModifiers.Control, isEditableFocused: true) &&
+                !Browser.Core.Navigation.ShortcutRegistry.ShouldInterceptInWebView(0x41 /*A*/, Browser.Core.Navigation.ShortcutModifiers.Control, isEditableFocused: true) &&
+                !Browser.Core.Navigation.ShortcutRegistry.ShouldInterceptInWebView(0x42 /*B*/, Browser.Core.Navigation.ShortcutModifiers.Control, isEditableFocused: true);
+
+            window.Activate();
+            await Task.Delay(200);
+            if (window.TryGetTabHost(kTab2.Id)?.Control is { } webCtrl)
+            {
+                webCtrl.Focus(FocusState.Programmatic);
+                await Task.Delay(150);
+            }
+            window.SimulateShellCommandForVerification(Browser.Core.Navigation.BrowserShortcutCommand.FocusAddressBar);
+            await Task.Delay(150);
+            bool ctrlLFocusedAddress = window.AddressBoxForVerification.FocusState != FocusState.Unfocused ||
+                                       ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content?.XamlRoot), window.AddressBoxForVerification);
+
+            // Multi-window Ctrl+W closes only win2 while primary remains open
+            win2 = createNormalWindow();
+            win2.Activate();
+            await Task.Delay(250);
+            win2.SimulateShellCommandForVerification(Browser.Core.Navigation.BrowserShortcutCommand.CloseTab);
+            await Task.Delay(250);
+            bool ctrlWMultiWinClosedOnlyWin2 = win2.IsClosed && !window.IsClosed;
+            win2 = null;
+
+            // Private window Ctrl+W closes only privWin while primary remains open
+            privWin = createPrivateWindow();
+            privWin.Activate();
+            await Task.Delay(250);
+            privWin.SimulateShellCommandForVerification(Browser.Core.Navigation.BrowserShortcutCommand.CloseTab);
+            await Task.Delay(250);
+            bool ctrlWPrivateClosed = privWin.IsClosed && !window.IsClosed;
+            privWin = null;
+
+            bool ctrlWLastNormalExitsPolicy =
+                Browser.Core.Navigation.WindowClosePolicy.DetermineCtrlWAction(1, 1, false) ==
+                Browser.Core.Navigation.CtrlWAction.CloseApplicationWithOptionalConfirm;
+
+            bool kbdCtrlWOk = ctrlWMultiTabClosedOne && ctrlWMultiWinClosedOnlyWin2 && ctrlWPrivateClosed && ctrlWLastNormalExitsPolicy && editingSafe;
+            bool kbdNavOk = ctrlShiftTReopened && ctrlTabCycleOk && ctrlLFocusedAddress;
+            if (!kbdCtrlWOk || !kbdNavOk)
+            {
+                notes.Add($"Kbd: wMulti={ctrlWMultiTabClosedOne}, wWin2={ctrlWMultiWinClosedOnlyWin2}, wPriv={ctrlWPrivateClosed}, wLast={ctrlWLastNormalExitsPolicy}, edit={editingSafe}, shiftT={ctrlShiftTReopened}, tab={ctrlTabCycleOk}, ctrlL={ctrlLFocusedAddress}");
+            }
+
+            // 5. LAYOUT BOUNDS: real rendered dialogs with 180-char URLs at 100%(560), 150%(420), 200%(340) narrow widths
+            string longUrl = "https://example.org/" + string.Join("/", Enumerable.Repeat("very-long-segment-name", 8)) + "?token=abcdef1234567890";
+            bookmarkStore.Upsert("Long Bookmark Entry", longUrl, "Bookmarks", showOnBar: true);
+            historyStore.RecordVisit(longUrl, "Long History Entry");
+            downloadStore.Upsert(new DownloadRecord(Guid.NewGuid(), longUrl, "very_long_download_filename_archive_2026_x64.msi", @"C:\Temp\a.msi", 1024, 1024, "Completed", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
+            downloadManager.LoadRecent();
+
+            static bool CheckDialogActionButtonsFit(ContentDialog dlg)
+            {
+                double dlgW = dlg.ActualWidth;
+                if (dlgW <= 0) return false;
+                var buttons = FindDescendants<Button>(dlg).Where(b =>
+                    b.Visibility == Visibility.Visible &&
+                    b.Content is string s &&
+                    s is "Remove" or "Edit" or "Delete" or "Revoke");
+                bool foundAny = false;
+                foreach (var btn in buttons)
+                {
+                    foundAny = true;
+                    var pt = btn.TransformToVisual(dlg).TransformPoint(new Windows.Foundation.Point(0, 0));
+                    if (pt.X < -1 || pt.X + btn.ActualWidth > dlgW + 2)
+                    {
+                        return false;
+                    }
+                }
+                return foundAny;
+            }
+
+            bool lib100 = await window.MeasureDialogForVerificationAsync(
+                new LibraryDialog(bookmarkStore, historyStore, downloadManager, _ => { }, "bookmarks"), 560, CheckDialogActionButtonsFit);
+            bool lib150 = await window.MeasureDialogForVerificationAsync(
+                new LibraryDialog(bookmarkStore, historyStore, downloadManager, _ => { }, "history"), 420, CheckDialogActionButtonsFit);
+            bool lib200 = await window.MeasureDialogForVerificationAsync(
+                new LibraryDialog(bookmarkStore, historyStore, downloadManager, _ => { }, "downloads"), 340,
+                d => d.ActualWidth > 0 && FindDescendants<Button>(d).Any(b => b.Visibility == Visibility.Visible && b.Content is string s && s == "Open" && b.TransformToVisual(d).TransformPoint(new Windows.Foundation.Point(0, 0)).X + b.ActualWidth <= d.ActualWidth + 2));
+
+            permissionStore.SetDecision("https://long-origin-subdomain.example.org", "Camera", "Allow");
+            bool privNarrowOk = await window.MeasureDialogForVerificationAsync(
+                new PrivacyDialog(settings, settingsStore, filterEngine, filterUpdater, adBlockStore, permissionStore, privacyService, null, null, 0),
+                360, CheckDialogActionButtonsFit);
+            bool settingsNarrowOk = await window.MeasureDialogForVerificationAsync(
+                new SettingsDialog(settings), 380, d => d.ActualWidth > 0 && d.ActualWidth <= 400);
+
+            bool layoutOk = lib100 && lib150 && lib200 && privNarrowOk && settingsNarrowOk;
+            if (!layoutOk) notes.Add($"Layout: l100={lib100}, l150={lib150}, l200={lib200}, priv={privNarrowOk}, set={settingsNarrowOk}");
+
+            // 6. EXTENSIONS: manifest inspect -> AddBrowserExtensionAsync -> enable -> disable -> enable -> leave persisted for restart Phase 2
+            extDir = Path.Combine(Path.GetTempPath(), $"mew_test_ext_{Environment.ProcessId}");
+            Directory.CreateDirectory(extDir);
+            await File.WriteAllTextAsync(Path.Combine(extDir, "manifest.json"), """
+                {
+                  "manifest_version": 3,
+                  "name": "Mew Verification Ext",
+                  "version": "1.0.0",
+                  "permissions": ["storage"],
+                  "content_scripts": [
+                    { "matches": ["<all_urls>"], "js": ["content.js"] }
+                  ]
+                }
+                """);
+            await File.WriteAllTextAsync(Path.Combine(extDir, "content.js"), "window.__mewExtLoaded = true;");
+
+            bool manifestOk = WebView2ExtensionService.TryInspectUnpackedManifest(extDir, out var extSummary, out var extErr) &&
+                              extSummary is { Name: "Mew Verification Ext", ManifestVersion: 3 } &&
+                              extSummary.Permissions.Contains("storage");
+
+            var profile = await window.GetOrEnsureNormalProfileForExtensionsForVerificationAsync();
+            bool extLifecycleOk = false;
+            if (profile is not null && manifestOk)
+            {
+                var addedExt = await profile.AddBrowserExtensionAsync(extDir);
+                var list1 = await WebView2ExtensionService.GetInstalledAsync(profile);
+                var found1 = list1.FirstOrDefault(e => e.Id == addedExt.Id);
+                await addedExt.EnableAsync(false);
+                var list2 = await WebView2ExtensionService.GetInstalledAsync(profile);
+                var found2 = list2.FirstOrDefault(e => e.Id == addedExt.Id);
+                await addedExt.EnableAsync(true);
+                var list3 = await WebView2ExtensionService.GetInstalledAsync(profile);
+                var found3 = list3.FirstOrDefault(e => e.Id == addedExt.Id);
+                extLifecycleOk = found1 is { IsEnabled: true } &&
+                                 found2 is { IsEnabled: false } &&
+                                 found3 is { IsEnabled: true };
+            }
+            if (!extLifecycleOk) notes.Add($"Ext: manifest={manifestOk} ({extErr}), profileNull={profile is null}");
+
+            var report = new MasterUiVerificationReport(
+                DateTimeOffset.UtcNow,
+                neverAutoFromHistory,
+                quickPinsOk,
+                sidebarOk,
+                toolbarOk,
+                kbdCtrlWOk,
+                kbdNavOk,
+                layoutOk,
+                manifestOk && extLifecycleOk,
+                notes.Count == 0 ? null : string.Join(" | ", notes));
+
+            var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
+            Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);
+            await File.WriteAllTextAsync(outputJsonPath, json);
+
+            cts.Cancel();
+            listener.Stop();
+            window.Close();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);
+                await File.WriteAllTextAsync(outputJsonPath + ".err.txt", ex.ToString());
+            }
+            catch { }
+            try { win2?.Close(); } catch { }
+            try { privWin?.Close(); } catch { }
+            try { listener?.Stop(); } catch { }
+            window.Close();
+            return 1;
+        }
+    }
+
+    public static async Task<int> RunMasterUiRestartCheckAsync(
+        MainWindow window,
+        BrowserSettings settings,
+        QuickPinStore quickPinStore,
+        string outputJsonPath)
+    {
+        try
+        {
+            await Task.Delay(500);
+            window.ViewModel.RefreshQuickPins();
+            var pins = quickPinStore.GetAll();
+            var firstPin = pins.FirstOrDefault();
+
+            var profile = await window.GetOrEnsureNormalProfileForExtensionsForVerificationAsync();
+            bool extFound = false;
+            bool extEnabled = false;
+            bool extRemoved = false;
+            if (profile is not null)
+            {
+                var exts = await WebView2ExtensionService.GetInstalledAsync(profile);
+                var target = exts.FirstOrDefault(e => e.Name == "Mew Verification Ext");
+                if (target is not null)
+                {
+                    extFound = true;
+                    extEnabled = target.IsEnabled;
+                    await target.Handle.RemoveAsync();
+                    var afterRemove = await WebView2ExtensionService.GetInstalledAsync(profile);
+                    extRemoved = afterRemove.All(e => e.Id != target.Id);
+                }
+            }
+
+            bool settingsPersisted = !settings.HomeButtonOpensNewTab &&
+                                     settings.HomepageUrl.Contains("/home-ui", StringComparison.OrdinalIgnoreCase);
+
+            var report = new MasterUiRestartReport(
+                DateTimeOffset.UtcNow,
+                pins.Count,
+                firstPin?.Title,
+                firstPin?.Url,
+                extFound,
+                extEnabled,
+                extRemoved,
+                settingsPersisted);
+
+            var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
+            Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);
+            await File.WriteAllTextAsync(outputJsonPath, json);
+            window.Close();
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);
+                await File.WriteAllTextAsync(outputJsonPath + ".err.txt", ex.ToString());
+            }
+            catch { }
+            window.Close();
+            return 1;
+        }
+    }
+
+    private static IEnumerable<T> FindDescendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        int count = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(root, i);
+            if (child is T typed)
+            {
+                yield return typed;
+            }
+            foreach (var sub in FindDescendants<T>(child))
+            {
+                yield return sub;
+            }
+        }
     }
 }

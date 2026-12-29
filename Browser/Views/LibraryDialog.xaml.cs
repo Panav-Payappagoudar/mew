@@ -22,6 +22,7 @@ public sealed partial class LibraryDialog : ContentDialog
         public string Title { get; init; } = string.Empty;
         public string Subtitle { get; init; } = string.Empty;
         public string? Url { get; init; }
+        public string FullTooltip => string.IsNullOrWhiteSpace(Url) ? $"{Title}\n{Subtitle}" : $"{Title}\n{Url}";
         public BookmarkEntry? Bookmark { get; init; }
         public long? HistoryId { get; init; }
         public DownloadItemViewModel? Download { get; init; }
@@ -582,5 +583,48 @@ public sealed partial class LibraryDialog : ContentDialog
         if (_activeSection == "history") _history.ClearAll();
         else if (_activeSection == "downloads") _downloads.ClearHistory();
         RefreshSectionUI();
+    }
+
+    private void LibraryRow_RightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: LibraryItemRow { IsGroupHeader: false } row } fe) return;
+        e.Handled = true;
+        var flyout = new MenuFlyout();
+
+        if (!string.IsNullOrWhiteSpace(row.Url))
+        {
+            var openItem = new MenuFlyoutItem { Text = "Open Page", Icon = new FontIcon { Glyph = "\uE8A7" } };
+            openItem.Click += (_, _) =>
+            {
+                Hide();
+                _openUrlCallback(row.Url);
+            };
+            flyout.Items.Add(openItem);
+
+            var copyUrlItem = new MenuFlyoutItem { Text = "Copy Full URL", Icon = new FontIcon { Glyph = "\uE8C8" } };
+            copyUrlItem.Click += (_, _) =>
+            {
+                var pkg = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                pkg.SetText(row.Url);
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(pkg);
+                StatusInfoBar.Severity = InfoBarSeverity.Success;
+                StatusInfoBar.Title = "URL copied";
+                StatusInfoBar.Message = row.Url;
+                StatusInfoBar.IsOpen = true;
+            };
+            flyout.Items.Add(copyUrlItem);
+        }
+
+        var detailsItem = new MenuFlyoutItem { Text = "View Full Details", Icon = new FontIcon { Glyph = "\uE946" } };
+        detailsItem.Click += (_, _) =>
+        {
+            StatusInfoBar.Severity = InfoBarSeverity.Informational;
+            StatusInfoBar.Title = row.Title;
+            StatusInfoBar.Message = string.IsNullOrWhiteSpace(row.Url) ? row.Subtitle : $"{row.Url}\n{row.Subtitle}";
+            StatusInfoBar.IsOpen = true;
+        };
+        flyout.Items.Add(detailsItem);
+
+        flyout.ShowAt(fe, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = e.GetPosition(fe) });
     }
 }

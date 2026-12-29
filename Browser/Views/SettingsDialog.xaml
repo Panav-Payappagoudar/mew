@@ -10,86 +10,322 @@
     CloseButtonText="Cancel"
     DefaultButton="Primary">
 
-    <ScrollViewer MaxHeight="520" HorizontalAlignment="Stretch">
-        <StackPanel Spacing="14" Padding="0,4,4,0">
-            <!-- Appearance -->
-            <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
-                <StackPanel Spacing="10">
-                    <TextBlock Text="Appearance" FontSize="13" FontWeight="SemiBold" />
-                    <ComboBox x:Name="ThemeCombo" Header="Theme" HorizontalAlignment="Stretch">
-                        <ComboBoxItem Content="Dark (Default)" Tag="Dark" />
-                        <ComboBoxItem Content="Light" Tag="Light" />
-                        <ComboBoxItem Content="Use System Theme" Tag="System" />
-                    </ComboBox>
-                    <ToggleSwitch x:Name="SidebarExpandedToggle" Header="Expanded Sidebar by Default" />
-                    <ToggleSwitch x:Name="ShowBookmarksBarToggle" Header="Show Bookmarks Toolbar (Ctrl+Shift+B)" />
-                    <ComboBox x:Name="DefaultZoomCombo" Header="Default Page Zoom" HorizontalAlignment="Stretch">
-                        <ComboBoxItem Content="80%" Tag="0.8" />
-                        <ComboBoxItem Content="90%" Tag="0.9" />
-                        <ComboBoxItem Content="100% (Default)" Tag="1.0" />
-                        <ComboBoxItem Content="110%" Tag="1.1" />
-                        <ComboBoxItem Content="125%" Tag="1.25" />
-                        <ComboBoxItem Content="150%" Tag="1.5" />
-                    </ComboBox>
-                </StackPanel>
-            </Border>
+    <Grid MinWidth="320" MaxWidth="560" Height="530" RowSpacing="8">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
 
-            <!-- Search, Shortcuts & Navigation -->
-            <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
-                <StackPanel Spacing="10">
-                    <TextBlock Text="Search, Navigation &amp; Shortcuts" FontSize="13" FontWeight="SemiBold" />
-                    <ComboBox x:Name="SearchEngineCombo" Header="Default Search Engine" HorizontalAlignment="Stretch" SelectionChanged="SearchEngineCombo_SelectionChanged" />
-                    <TextBox x:Name="CustomSearchTemplateBox" Header="Custom Search URL ({query} placeholder)" PlaceholderText="https://example.com/search?q={query}" Visibility="Collapsed" />
-                    <TextBox x:Name="HomepageUrlBox" Header="Homepage (Alt+Home)" PlaceholderText="mew://newtab or https://..." />
-                    <ToggleSwitch x:Name="HttpsUpgradeToggle" Header="Automatic HTTPS Upgrade for Typed Domains" />
-                    <ComboBox x:Name="CommandPaletteShortcutCombo" Header="Command Palette Shortcut (Ctrl+K reserved for Address Search)" HorizontalAlignment="Stretch" />
-                </StackPanel>
-            </Border>
+        <!-- Search Box -->
+        <TextBox
+            x:Name="SettingsSearchBox"
+            Grid.Row="0"
+            PlaceholderText="Search settings, shortcuts, privacy, extensions..."
+            TextChanged="SettingsSearchBox_TextChanged" />
 
-            <!-- Memory & Startup -->
-            <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
-                <StackPanel Spacing="10">
-                    <TextBlock Text="Performance &amp; Session" FontSize="13" FontWeight="SemiBold" />
-                    <ToggleSwitch x:Name="RestoreSessionToggle" Header="Restore Previous Tabs on Startup (Lazy Unloaded)" />
-                    <ToggleSwitch x:Name="AutoSuspendToggle" Header="Automatically Suspend Inactive Background Tabs" />
-                    <NumberBox x:Name="SuspendTimeoutBox" Header="Background Suspension Delay (seconds)" Minimum="15" Maximum="3600" SpinButtonPlacementMode="Inline" />
-                    <NumberBox x:Name="MaxLiveWebViewsBox" Header="Maximum Live Background WebViews" Minimum="2" Maximum="24" SpinButtonPlacementMode="Inline" />
-                </StackPanel>
-            </Border>
+        <!-- Compact Wrapping Category Jump Bar -->
+        <GridView
+            Grid.Row="1"
+            SelectionMode="None"
+            ScrollViewer.VerticalScrollBarVisibility="Disabled"
+            ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+            <GridView.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <ItemsWrapGrid Orientation="Horizontal" />
+                </ItemsPanelTemplate>
+            </GridView.ItemsPanel>
+            <GridView.ItemContainerStyle>
+                <Style TargetType="GridViewItem">
+                    <Setter Property="Margin" Value="0,0,4,4" />
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="MinWidth" Value="0" />
+                    <Setter Property="MinHeight" Value="0" />
+                </Style>
+            </GridView.ItemContainerStyle>
+            <Button Content="General" Padding="8,4" FontSize="11.5" Tag="general" Click="CategoryJumpBtn_Click" />
+            <Button Content="Appearance" Padding="8,4" FontSize="11.5" Tag="appearance" Click="CategoryJumpBtn_Click" />
+            <Button Content="Tabs" Padding="8,4" FontSize="11.5" Tag="tabs" Click="CategoryJumpBtn_Click" />
+            <Button Content="Search" Padding="8,4" FontSize="11.5" Tag="search" Click="CategoryJumpBtn_Click" />
+            <Button Content="Privacy" Padding="8,4" FontSize="11.5" Tag="privacy" Click="CategoryJumpBtn_Click" />
+            <Button Content="Downloads" Padding="8,4" FontSize="11.5" Tag="downloads" Click="CategoryJumpBtn_Click" />
+            <Button Content="Extensions" Padding="8,4" FontSize="11.5" Tag="extensions" Click="CategoryJumpBtn_Click" />
+            <Button Content="Shortcuts" Padding="8,4" FontSize="11.5" Tag="keyboard" Click="CategoryJumpBtn_Click" />
+            <Button Content="Updates" Padding="8,4" FontSize="11.5" Tag="updates" Click="CategoryJumpBtn_Click" />
+        </GridView>
 
-            <!-- Autofill & Downloads -->
-            <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
-                <StackPanel Spacing="10">
-                    <TextBlock Text="Platform Autofill &amp; Downloads" FontSize="13" FontWeight="SemiBold" />
-                    <ToggleSwitch x:Name="PasswordAutosaveToggle" Header="WebView2 Platform Password Autosave" />
-                    <ToggleSwitch x:Name="GeneralAutofillToggle" Header="General Form Autofill" />
-                    <TextBox x:Name="DownloadFolderBox" Header="Download Folder (leave blank for Windows Downloads)" PlaceholderText="Default Windows Downloads folder" />
-                    <Button x:Name="BrowseDownloadFolderBtn" Content="Browse Download Folder..." Click="BrowseDownloadFolderBtn_Click" />
-                </StackPanel>
-            </Border>
+        <ScrollViewer x:Name="SettingsScroll" Grid.Row="2" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel x:Name="SectionsPanel" Spacing="12" Padding="0,2,6,4">
 
-            <!-- Updates & Windows Integration -->
-            <Border Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
-                <StackPanel Spacing="8">
-                    <TextBlock Text="Windows Default, Updates &amp; Reset" FontSize="13" FontWeight="SemiBold" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button x:Name="SetDefaultBrowserBtn" Content="Default Apps Settings..." Click="SetDefaultBrowserBtn_Click" />
-                        <Button x:Name="CheckUpdatesBtn" Content="Check for Updates" Click="CheckUpdatesBtn_Click" />
-                        <Button x:Name="DownloadVerifyUpdateBtn" Content="Download Verified Update" Visibility="Collapsed" Click="DownloadVerifyUpdateBtn_Click" />
-                        <Button x:Name="CancelUpdateDownloadBtn" Content="Cancel" Visibility="Collapsed" Click="CancelUpdateDownloadBtn_Click" />
-                        <Button x:Name="OpenReleasePageBtn" Content="Open Download Page" Visibility="Collapsed" Click="OpenReleasePageBtn_Click" />
-                        <Button x:Name="ResetSettingsBtn" Content="Reset Defaults" Click="ResetSettingsBtn_Click" />
+                <!-- 1. General & Startup -->
+                <Border x:Name="SecGeneral" Tag="general startup homepage home language default browser" Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="General &amp; Startup" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Content="Reset Section" HorizontalAlignment="Right" Padding="8,3" FontSize="11" Tag="general" Click="ResetSectionBtn_Click" />
+                        </Grid>
+                        <ComboBox x:Name="StartupBehaviorCombo" Header="On Startup" HorizontalAlignment="Stretch">
+                            <ComboBoxItem Content="Restore previous session tabs (lazy unloaded)" Tag="RestorePreviousSession" />
+                            <ComboBoxItem Content="Open the New Tab page" Tag="OpenNewTabPage" />
+                            <ComboBoxItem Content="Open configured Homepage URL" Tag="OpenHomepage" />
+                        </ComboBox>
+                        <TextBox x:Name="HomepageUrlBox" Header="Homepage URL (Alt+Home)" PlaceholderText="mew://newtab or https://..." />
+                        <ToggleSwitch x:Name="HomeButtonOpensNewTabToggle" Header="Home button opens New Tab Page instead of Homepage URL" />
+                        <TextBox x:Name="PreferredLanguageBox" Header="Preferred Web Language (e.g. en-US, blank = system · applies after restart)" PlaceholderText="System default" />
+                        <Button x:Name="SetDefaultBrowserBtn" Content="Open Windows Default Apps..." Click="SetDefaultBrowserBtn_Click" />
                     </StackPanel>
-                    <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Visibility="Collapsed" />
-                    <TextBlock x:Name="UpdateResultText" Text="Mew Browser" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
-                    <Border x:Name="UpdateConsentPanel" Visibility="Collapsed" Padding="10" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
-                        <StackPanel Spacing="6">
-                            <TextBlock x:Name="UpdateConsentDetailsText" FontSize="11.5" TextWrapping="Wrap" />
-                            <Button x:Name="LaunchVerifiedInstallerBtn" Content="Back Up Profile &amp; Install Update" Style="{ThemeResource AccentButtonStyle}" Click="LaunchVerifiedInstallerBtn_Click" />
+                </Border>
+
+                <!-- 2. Appearance, Sidebar & Toolbar -->
+                <Border x:Name="SecAppearance" Tag="appearance theme dark light sidebar hover collapse toolbar home bookmarks history downloads split zoom quick pins reader" Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="Appearance, Sidebar &amp; Toolbar" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Content="Reset Section" HorizontalAlignment="Right" Padding="8,3" FontSize="11" Tag="appearance" Click="ResetSectionBtn_Click" />
+                        </Grid>
+                        <ComboBox x:Name="ThemeCombo" Header="Theme" HorizontalAlignment="Stretch">
+                            <ComboBoxItem Content="Dark (Default)" Tag="Dark" />
+                            <ComboBoxItem Content="Light" Tag="Light" />
+                            <ComboBoxItem Content="Use System Theme" Tag="System" />
+                        </ComboBox>
+                        <ComboBox x:Name="SidebarBehaviorCombo" Header="Vertical Sidebar Behaviour" HorizontalAlignment="Stretch" SelectionChanged="SidebarBehaviorCombo_SelectionChanged">
+                            <ComboBoxItem Content="Always Expanded" Tag="AlwaysExpanded" />
+                            <ComboBoxItem Content="Always Collapsed (icons only)" Tag="AlwaysCollapsed" />
+                            <ComboBoxItem Content="Expand on Hover, Collapse on Leave" Tag="ExpandOnHover" />
+                        </ComboBox>
+                        <NumberBox x:Name="SidebarHoverDelayBox" Header="Hover Collapse Delay (ms)" Minimum="0" Maximum="2000" SmallChange="50" SpinButtonPlacementMode="Inline" />
+                        <ToggleSwitch x:Name="CompactTabsToggle" Header="Compact Sidebar Tab Density" />
+                        <ToggleSwitch x:Name="ShowBookmarksBarToggle" Header="Show Bookmarks Toolbar (Ctrl+Shift+B)" />
+                        <ToggleSwitch x:Name="ShowQuickPinsToggle" Header="Show Shortcuts (Quick Pins) on Start Page" />
+
+                        <TextBlock Text="Toolbar Controls" FontSize="12" FontWeight="SemiBold" Margin="0,4,0,0" />
+                        <ToggleSwitch x:Name="ShowHomeBtnToggle" Header="Show Home button on toolbar" />
+                        <ToggleSwitch x:Name="ShowSidebarBtnToggle" Header="Show Sidebar toggle button on toolbar" />
+                        <ToggleSwitch x:Name="ShowBookmarksBtnToggle" Header="Show Bookmarks button on toolbar" />
+                        <ToggleSwitch x:Name="ShowHistoryBtnToggle" Header="Show History button on toolbar" />
+                        <ToggleSwitch x:Name="ShowDownloadsBtnToggle" Header="Show Downloads button on toolbar" />
+                        <ToggleSwitch x:Name="ShowSplitViewBtnToggle" Header="Show Split View button on toolbar" />
+                        <Button Content="Restore Default Toolbar" Click="RestoreToolbarBtn_Click" />
+
+                        <ComboBox x:Name="DefaultZoomCombo" Header="Default Page Zoom" HorizontalAlignment="Stretch">
+                            <ComboBoxItem Content="80%" Tag="0.8" />
+                            <ComboBoxItem Content="90%" Tag="0.9" />
+                            <ComboBoxItem Content="100% (Default)" Tag="1.0" />
+                            <ComboBoxItem Content="110%" Tag="1.1" />
+                            <ComboBoxItem Content="125%" Tag="1.25" />
+                            <ComboBoxItem Content="150%" Tag="1.5" />
+                        </ComboBox>
+                        <NumberBox x:Name="ReaderFontSizeBox" Header="Reader Mode Font Size (px)" Minimum="12" Maximum="32" SpinButtonPlacementMode="Inline" />
+                        <ToggleSwitch x:Name="ReaderDarkBgToggle" Header="Reader Mode Dark Surface" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 3. Tabs & Performance -->
+                <Border x:Name="SecTabs" Tag="tabs windows suspend performance memory lifecycle close confirm" Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="Tabs, Windows &amp; Performance" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Content="Reset Section" HorizontalAlignment="Right" Padding="8,3" FontSize="11" Tag="tabs" Click="ResetSectionBtn_Click" />
+                        </Grid>
+                        <ToggleSwitch x:Name="OpenNewTabsAtEndToggle" Header="Open new tabs at the end (off = next to current tab)" />
+                        <ToggleSwitch x:Name="ConfirmCloseMultipleTabsToggle" Header="Confirm before closing a window with multiple tabs" />
+                        <ToggleSwitch x:Name="AutoSuspendToggle" Header="Automatically suspend inactive background tabs" />
+                        <NumberBox x:Name="SuspendTimeoutBox" Header="Background Suspension Delay (seconds)" Minimum="15" Maximum="3600" SpinButtonPlacementMode="Inline" />
+                        <NumberBox x:Name="MaxLiveWebViewsBox" Header="Maximum Live Background WebViews" Minimum="2" Maximum="24" SpinButtonPlacementMode="Inline" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 4. Search -->
+                <Border x:Name="SecSearch" Tag="search engine omnibox suggestions address bar google duckduckgo bing custom" Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="Search &amp; Address Bar" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Content="Reset Section" HorizontalAlignment="Right" Padding="8,3" FontSize="11" Tag="search" Click="ResetSectionBtn_Click" />
+                        </Grid>
+                        <ToggleSwitch x:Name="AddressBarSearchToggle" Header="Allow web search queries from the address bar" />
+                        <ToggleSwitch x:Name="SearchSuggestionsToggle" Header="Show history, bookmark, and URL suggestions while typing" />
+                        <ComboBox x:Name="SearchEngineCombo" Header="Default Search Engine" HorizontalAlignment="Stretch" SelectionChanged="SearchEngineCombo_SelectionChanged" />
+                        <TextBox x:Name="CustomSearchTemplateBox" Header="Custom Search URL ({query} placeholder)" PlaceholderText="https://example.com/search?q={query}" Visibility="Collapsed" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 5. Privacy, Security & Site Permissions -->
+                <Border x:Name="SecPrivacy" Tag="privacy security adblock tracking https autofill password cookies permissions clear data" Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="Privacy, Security &amp; Permissions" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Content="Reset Section" HorizontalAlignment="Right" Padding="8,3" FontSize="11" Tag="privacy" Click="ResetSectionBtn_Click" />
+                        </Grid>
+                        <ToggleSwitch x:Name="AdBlockingToggle" Header="Built-in Ad &amp; Tracker Blocking" />
+                        <ComboBox x:Name="TrackingPreventionCombo" Header="WebView2 Tracking Prevention Level" HorizontalAlignment="Stretch">
+                            <ComboBoxItem Content="None" Tag="None" />
+                            <ComboBoxItem Content="Basic" Tag="Basic" />
+                            <ComboBoxItem Content="Balanced (Recommended)" Tag="Balanced" />
+                            <ComboBoxItem Content="Strict" Tag="Strict" />
+                        </ComboBox>
+                        <ToggleSwitch x:Name="HttpsUpgradeToggle" Header="Automatic HTTPS Upgrade for Typed Domains" />
+                        <ToggleSwitch x:Name="PasswordAutosaveToggle" Header="WebView2 Platform Password Autosave" />
+                        <ToggleSwitch x:Name="GeneralAutofillToggle" Header="General Form Autofill" />
+                        <Button x:Name="OpenPrivacyPermissionsBtn" Content="Manage Cookies, Site Permissions &amp; Clear Data..." Click="OpenPrivacyPermissionsBtn_Click" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 6. Downloads -->
+                <Border x:Name="SecDownloads" Tag="downloads folder location ask save notifications" Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="Downloads" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Content="Reset Section" HorizontalAlignment="Right" Padding="8,3" FontSize="11" Tag="downloads" Click="ResetSectionBtn_Click" />
+                        </Grid>
+                        <TextBox x:Name="DownloadFolderBox" Header="Download Folder (blank = Windows Downloads)" PlaceholderText="Default Windows Downloads folder" />
+                        <Button x:Name="BrowseDownloadFolderBtn" Content="Browse Download Folder..." Click="BrowseDownloadFolderBtn_Click" />
+                        <ToggleSwitch x:Name="AskWhereToSaveToggle" Header="Ask where to save each file before downloading" />
+                        <ToggleSwitch x:Name="ShowDownloadNotificationsToggle" Header="Show completion banner when downloads finish" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 7. Extensions (Honest WebView2 Capabilities) -->
+                <Border x:Name="SecExtensions" Tag="extensions chrome web store unpacked crx webview2 addons" Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="Extensions" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Content="Reset Section" HorizontalAlignment="Right" Padding="8,3" FontSize="11" Tag="extensions" Click="ResetSectionBtn_Click" />
+                        </Grid>
+                        <ToggleSwitch x:Name="BrowserExtensionsToggle" Header="Enable WebView2 Unpacked Extensions (applies to newly launched runtimes)" />
+                        <TextBlock
+                            Text="WebView2 supports loading local unpacked extension folders containing manifest.json. Direct Chrome Web Store (.crx) installation, toolbar extension popup icons, and chrome.tabs/windows shell APIs are not supported by Microsoft Edge WebView2."
+                            FontSize="11"
+                            Foreground="{ThemeResource TextSecondaryBrush}"
+                            TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="InstallUnpackedExtensionBtn" Content="Install Unpacked Folder..." Click="InstallUnpackedExtensionBtn_Click" />
+                            <Button x:Name="RefreshExtensionsBtn" Content="Refresh List" Click="RefreshExtensionsBtn_Click" />
                         </StackPanel>
-                    </Border>
-                </StackPanel>
-            </Border>
-        </StackPanel>
-    </ScrollViewer>
+                        <Border x:Name="PendingExtensionReviewPanel" Visibility="Collapsed" Padding="10" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="PendingExtensionSummaryText" FontSize="11.5" TextWrapping="Wrap" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Content="Confirm Install" Style="{ThemeResource AccentButtonStyle}" Click="ConfirmInstallExtensionBtn_Click" />
+                                    <Button Content="Cancel" Click="CancelInstallExtensionBtn_Click" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="ExtensionStatusText" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        <ListView x:Name="ExtensionsList" MaxHeight="160" SelectionMode="None" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="4,2" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnSpacing="6" Padding="2,4">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" MinWidth="0" />
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel MinWidth="0">
+                                            <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                            <TextBlock Text="{Binding StateLabel}" FontSize="10.5" Foreground="{ThemeResource TextMutedBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Content="{Binding ToggleLabel}" Padding="8,2" FontSize="11" Click="ToggleExtensionRow_Click" Tag="{Binding}" />
+                                        <Button Grid.Column="2" Content="Remove" Padding="8,2" FontSize="11" Click="RemoveExtensionRow_Click" Tag="{Binding}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </StackPanel>
+                </Border>
+
+                <!-- 8. Keyboard Shortcuts & Accessibility -->
+                <Border x:Name="SecKeyboard" Tag="keyboard shortcuts hotkeys keybindings accessibility reduced motion animations command palette ctrl+w" Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                    <StackPanel Spacing="10">
+                        <Grid>
+                            <TextBlock Text="Keyboard Shortcuts &amp; Accessibility" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            <Button Content="Reset Section" HorizontalAlignment="Right" Padding="8,3" FontSize="11" Tag="keyboard" Click="ResetSectionBtn_Click" />
+                        </Grid>
+                        <ToggleSwitch x:Name="ReducedAnimationsToggle" Header="Reduce UI Animations &amp; Transitions" />
+                        <ComboBox x:Name="CommandPaletteShortcutCombo" Header="Command Palette Shortcut (Ctrl+K reserved for Address Search)" HorizontalAlignment="Stretch" />
+
+                        <TextBlock Text="Customise a Command Shortcut" FontSize="12" FontWeight="SemiBold" Margin="0,4,0,0" />
+                        <Grid ColumnSpacing="6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="120" />
+                            </Grid.ColumnDefinitions>
+                            <ComboBox x:Name="ShortcutCommandCombo" HorizontalAlignment="Stretch" />
+                            <TextBox x:Name="ShortcutChordBox" Grid.Column="1" PlaceholderText="Ctrl+Alt+X" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Content="Assign Shortcut" Click="AssignShortcutBtn_Click" />
+                            <Button Content="Reset Selected" Click="ClearSelectedShortcutBtn_Click" />
+                        </StackPanel>
+                        <TextBlock x:Name="ShortcutValidationText" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+
+                        <ListView x:Name="ShortcutCatalogList" MaxHeight="200" SelectionMode="None" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem">
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                    <Setter Property="Padding" Value="4,2" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                            <ListView.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid ColumnSpacing="8" Padding="2,3">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" MinWidth="0" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel MinWidth="0">
+                                            <TextBlock Text="{Binding Label}" FontSize="12" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                            <TextBlock Text="{Binding Category}" FontSize="10.5" Foreground="{ThemeResource TextMutedBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Text="{Binding ChordBadge}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{ThemeResource AccentBrush}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListView.ItemTemplate>
+                        </ListView>
+                    </StackPanel>
+                </Border>
+
+                <!-- 9. Updates & Full Reset -->
+                <Border x:Name="SecUpdates" Tag="updates check version github reset defaults backup" Padding="12" CornerRadius="6" Background="{ThemeResource SurfaceElevatedBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                    <StackPanel Spacing="8">
+                        <TextBlock Text="Updates &amp; Reset" FontSize="13.5" FontWeight="SemiBold" />
+                        <GridView SelectionMode="None" ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <GridView.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <ItemsWrapGrid Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </GridView.ItemsPanel>
+                            <GridView.ItemContainerStyle>
+                                <Style TargetType="GridViewItem">
+                                    <Setter Property="Margin" Value="0,0,6,6" />
+                                    <Setter Property="Padding" Value="0" />
+                                    <Setter Property="MinWidth" Value="0" />
+                                    <Setter Property="MinHeight" Value="0" />
+                                </Style>
+                            </GridView.ItemContainerStyle>
+                            <Button x:Name="CheckUpdatesBtn" Content="Check for Updates" Click="CheckUpdatesBtn_Click" />
+                            <Button x:Name="DownloadVerifyUpdateBtn" Content="Download Verified Update" Visibility="Collapsed" Click="DownloadVerifyUpdateBtn_Click" />
+                            <Button x:Name="CancelUpdateDownloadBtn" Content="Cancel" Visibility="Collapsed" Click="CancelUpdateDownloadBtn_Click" />
+                            <Button x:Name="OpenReleasePageBtn" Content="Open Download Page" Visibility="Collapsed" Click="OpenReleasePageBtn_Click" />
+                            <Button x:Name="ResetSettingsBtn" Content="Reset All Settings to Defaults" Click="ResetSettingsBtn_Click" />
+                        </GridView>
+                        <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Visibility="Collapsed" />
+                        <TextBlock x:Name="UpdateResultText" Text="Mew Browser" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        <Border x:Name="UpdateConsentPanel" Visibility="Collapsed" Padding="10" CornerRadius="4" Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="UpdateConsentDetailsText" FontSize="11.5" TextWrapping="Wrap" />
+                                <Button x:Name="LaunchVerifiedInstallerBtn" Content="Back Up Profile &amp; Install Update" Style="{ThemeResource AccentButtonStyle}" Click="LaunchVerifiedInstallerBtn_Click" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </Border>
+
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
 </ContentDialog>

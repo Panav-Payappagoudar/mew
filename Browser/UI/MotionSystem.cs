@@ -20,10 +20,13 @@ public static class MotionSystem
     private static readonly UISettings UiSettings = new();
     private static readonly ConditionalWeakTable<UIElement, Storyboard> ActiveStoryboards = new();
 
+    public static bool ForceReducedMotion { get; set; }
+
     public static bool AnimationsEnabled
     {
         get
         {
+            if (ForceReducedMotion) return false;
             try
             {
                 return UiSettings.AnimationsEnabled;

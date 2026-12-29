@@ -63,17 +63,23 @@
                     </Grid>
 
                     <TextBox x:Name="CookieSearchBox" PlaceholderText="Filter profile cookies by domain or name..." TextChanged="CookieSearchBox_TextChanged" />
-                    <ListView x:Name="CookiesList" MaxHeight="135" SelectionMode="None">
+                    <ListView x:Name="CookiesList" MaxHeight="135" SelectionMode="None" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="4,2" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
                             <DataTemplate>
-                                <Grid Padding="2,4" ColumnSpacing="8">
+                                <Grid Padding="2,4" ColumnSpacing="8" ToolTipService.ToolTip="{Binding DisplaySubtitle}">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" MinWidth="0" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Text="{Binding DisplayTitle}" FontSize="12" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding DisplaySubtitle}" FontSize="10.5" Foreground="{ThemeResource TextMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                    <StackPanel MinWidth="0">
+                                        <TextBlock Text="{Binding DisplayTitle}" FontSize="12" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                        <TextBlock Text="{Binding DisplaySubtitle}" FontSize="10.5" Foreground="{ThemeResource TextMutedBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
                                     </StackPanel>
                                     <Button Grid.Column="1" Content="Delete" Padding="8,2" FontSize="11" Click="DeleteCookie_Click" Tag="{Binding}" />
                                 </Grid>
@@ -120,18 +126,24 @@
                         <Button Grid.Column="2" Content="Apply" Click="ApplySitePermBtn_Click" />
                     </Grid>
 
-                    <ListView x:Name="PermissionsList" MaxHeight="120" SelectionMode="None">
+                    <ListView x:Name="PermissionsList" MaxHeight="120" SelectionMode="None" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="4,2" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
                             <DataTemplate>
-                                <Grid Padding="2,4" ColumnSpacing="6">
+                                <Grid Padding="2,4" ColumnSpacing="6" ToolTipService.ToolTip="{Binding Origin}">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="*" MinWidth="0" />
                                         <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel>
-                                        <TextBlock Text="{Binding Origin}" FontSize="12" TextTrimming="CharacterEllipsis" />
-                                        <TextBlock Text="{Binding Detail}" FontSize="10.5" Foreground="{ThemeResource TextSecondaryBrush}" />
+                                    <StackPanel MinWidth="0">
+                                        <TextBlock Text="{Binding Origin}" FontSize="12" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                        <TextBlock Text="{Binding Detail}" FontSize="10.5" Foreground="{ThemeResource TextSecondaryBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
                                     </StackPanel>
                                     <Button Grid.Column="1" Content="{Binding ToggleLabel}" Padding="8,2" FontSize="11" Click="TogglePermissionRow_Click" Tag="{Binding}" />
                                     <Button Grid.Column="2" Content="Revoke" Padding="8,2" FontSize="11" Click="RevokePermissionRow_Click" Tag="{Binding}" />

@@ -67,6 +67,12 @@ public sealed partial class TabItemViewModel : ObservableObject
     [ObservableProperty]
     public partial bool IsExpanded { get; set; } = true;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(RowHeight))]
+    public partial bool IsCompact { get; set; }
+
+    public double RowHeight => IsCompact ? 30 : 34;
+
     public bool IsSuspendedOrDiscarded =>
         LifecycleState is TabLifecycleState.Suspended or TabLifecycleState.Discarded;
 

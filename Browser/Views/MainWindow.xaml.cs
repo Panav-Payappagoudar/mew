@@ -87,10 +87,15 @@ public sealed partial class MainWindow : Window
     private double _splitterStartPos;
     private double _splitterStartRatio;
     private bool _isClosed;
+    private bool _confirmedClose;
+    private bool _isCloseConfirmationPending;
     private bool _privateCleanupCompleted;
     private bool _dpiHooked;
+    private bool _initialHomepageApplied;
     private bool _wasMaximizedBeforeFullScreen;
     private int _activeModalDialogCount;
+    private BrowserShortcutCommand _lastShortcutCommand = BrowserShortcutCommand.None;
+    private DateTimeOffset _lastShortcutTimestampUtc = DateTimeOffset.MinValue;
 
     public bool IsClosed => _isClosed;
     public MainWindowViewModel ViewModel { get; }
@@ -185,6 +190,20 @@ public sealed partial class MainWindow : Window
             }
             UpdateTitleBarPassthroughRegions();
             RestoreFocusToActiveTabContent();
+            if (!_initialHomepageApplied)
+            {
+                _initialHomepageApplied = true;
+                if (!_sessionContext.IsPrivateWindow &&
+                    _settings.StartupBehavior == StartupBehavior.OpenHomepage &&
+                    !_settings.HomeButtonOpensNewTab &&
+                    ViewModel.TabManager.Tabs.Count == 1 &&
+                    ViewModel.TabManager.Tabs[0].IsBlankStartPage &&
+                    !string.IsNullOrWhiteSpace(_settings.HomepageUrl) &&
+                    !_settings.HomepageUrl.Equals("mew://newtab", StringComparison.OrdinalIgnoreCase))
+                {
+                    DispatcherQueue.TryEnqueue(async () => await ViewModel.SubmitAddressAsync(_settings.HomepageUrl));
+                }
+            }
         };
 
         if (AppWindow is { } appWin)
@@ -259,6 +278,57 @@ public sealed partial class MainWindow : Window
     {
         ExecuteShortcutCommand(command);
         return true;
+    }
+
+    internal VerticalSidebarView SidebarControlForVerification => SidebarView;
+    internal TextBox AddressBoxForVerification => AddressBox;
+    internal Button[] ToolbarButtonsForVerification => [HomeButton, SidebarToggleBtn, BookmarksToolbarBtn, HistoryToolbarBtn, DownloadsToolbarBtn, SplitToggleBtn];
+    internal bool IsToolbarButtonVisibleForVerification(string name) => name switch
+    {
+        "home" => HomeButton.Visibility == Visibility.Visible,
+        "sidebar" => SidebarToggleBtn.Visibility == Visibility.Visible,
+        "bookmarks" => BookmarksToolbarBtn.Visibility == Visibility.Visible,
+        "history" => HistoryToolbarBtn.Visibility == Visibility.Visible,
+        "downloads" => DownloadsToolbarBtn.Visibility == Visibility.Visible,
+        "split" => SplitToggleBtn.Visibility == Visibility.Visible,
+        _ => false
+    };
+
+    internal Task<CoreWebView2Profile?> GetOrEnsureNormalProfileForExtensionsForVerificationAsync()
+        => GetOrEnsureNormalProfileForExtensionsAsync();
+
+    internal async Task<T> MeasureDialogForVerificationAsync<T>(ContentDialog dialog, double maxWidthOverride, Func<ContentDialog, T> inspector)
+    {
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnOpened(ContentDialog sender, ContentDialogOpenedEventArgs args)
+        {
+            sender.Opened -= OnOpened;
+            DispatcherQueue.TryEnqueue(async () =>
+            {
+                await Task.Delay(250);
+                try
+                {
+                    tcs.TrySetResult(inspector(sender));
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+                finally
+                {
+                    try { sender.Hide(); } catch { }
+                }
+            });
+        }
+
+        dialog.Opened += OnOpened;
+        if (maxWidthOverride > 0)
+        {
+            dialog.MaxWidth = maxWidthOverride;
+            dialog.Width = maxWidthOverride;
+        }
+        await ShowModalDialogAsync(dialog);
+        return await tcs.Task;
     }
 
     public async Task<(double avgOpenMs, double maxOpenMs)> MeasureMenuOpenLatencyForVerificationAsync(int cycles)
@@ -662,6 +732,14 @@ public sealed partial class MainWindow : Window
 
     private void ExecuteShortcutCommand(BrowserShortcutCommand command)
     {
+        var now = DateTimeOffset.UtcNow;
+        if (command == _lastShortcutCommand && (now - _lastShortcutTimestampUtc).TotalMilliseconds < 15)
+        {
+            return;
+        }
+        _lastShortcutCommand = command;
+        _lastShortcutTimestampUtc = now;
+
         if (ViewModel.IsCommandPaletteOpen && command != BrowserShortcutCommand.OpenCommandPalette)
         {
             ViewModel.CloseCommandPaletteCommand.Execute(null);
@@ -678,16 +756,7 @@ public sealed partial class MainWindow : Window
                 });
                 break;
             case BrowserShortcutCommand.CloseTab:
-                if (ViewModel.TabManager.Tabs.Count == 1 &&
-                    ViewModel.TabManager.ActiveTab is { IsBlankStartPage: true } &&
-                    _openWindowCountProvider() > 1)
-                {
-                    Close();
-                }
-                else
-                {
-                    ViewModel.CloseActiveTabCommand.Execute(null);
-                }
+                _ = HandleCtrlWCloseAsync();
                 break;
             case BrowserShortcutCommand.ReopenClosedTab:
                 ViewModel.ReopenClosedTabCommand.Execute(null);
@@ -852,50 +921,115 @@ public sealed partial class MainWindow : Window
 
         if (e.Key == VirtualKey.Escape)
         {
-            if (ViewModel.IsCommandPaletteOpen)
+            if (HandleEscapeKey())
             {
                 e.Handled = true;
-                ViewModel.CloseCommandPaletteCommand.Execute(null);
-                return;
-            }
-
-            if (ViewModel.IsSuggestionsOpen)
-            {
-                e.Handled = true;
-                DismissSuggestionsAndRestoreAddress();
-                return;
-            }
-
-            if (ViewModel.IsFindBarOpen)
-            {
-                e.Handled = true;
-                ViewModel.CloseFindBarCommand.Execute(null);
-                return;
-            }
-
-            if (ViewModel.IsReaderModeOpen)
-            {
-                e.Handled = true;
-                ViewModel.IsReaderModeOpen = false;
-                return;
-            }
-
-            if (ViewModel.IsLoading && ViewModel.FocusedTargetTab is { } tab && _tabHosts.TryGetValue(tab.Id, out var h))
-            {
-                e.Handled = true;
-                h.Stop();
             }
             return;
         }
 
         var mods = GetCurrentModifiers();
         var context = GetCurrentShortcutFocusContext();
-        var cmd = ShortcutRegistry.Resolve((int)e.Key, mods, context, _settings.CommandPaletteShortcut);
+        var cmd = ShortcutRegistry.Resolve((int)e.Key, mods, context, _settings.CommandPaletteShortcut, _settings.CustomShortcuts);
         if (cmd != BrowserShortcutCommand.None)
         {
             e.Handled = true;
             ExecuteShortcutCommand(cmd);
         }
+    }
+
+    private bool HandleEscapeKey()
+    {
+        if (ViewModel.IsCommandPaletteOpen)
+        {
+            ViewModel.CloseCommandPaletteCommand.Execute(null);
+            return true;
+        }
+
+        if (ViewModel.IsSuggestionsOpen)
+        {
+            DismissSuggestionsAndRestoreAddress();
+            return true;
+        }
+
+        if (ViewModel.IsFindBarOpen)
+        {
+            ViewModel.CloseFindBarCommand.Execute(null);
+            return true;
+        }
+
+        if (ViewModel.IsReaderModeOpen)
+        {
+            ViewModel.IsReaderModeOpen = false;
+            return true;
+        }
+
+        if (ViewModel.IsLoading && ViewModel.FocusedTargetTab is { } tab && _tabHosts.TryGetValue(tab.Id, out var h))
+        {
+            h.Stop();
+            return true;
+        }
+
+        return false;
+    }
+
+    private bool ShouldInterceptEscapeInWebView() =>
+        _activeModalDialogCount == 0 &&
+        (ViewModel.IsCommandPaletteOpen ||
+         ViewModel.IsSuggestionsOpen ||
+         ViewModel.IsFindBarOpen ||
+         ViewModel.IsReaderModeOpen ||
+         ViewModel.IsLoading);
+
+    private async Task HandleCtrlWCloseAsync(Guid? specificTabId = null)
+    {
+        if (_isClosed) return;
+
+        int openWindows = Math.Max(1, _openWindowCountProvider());
+        var action = WindowClosePolicy.DetermineCtrlWAction(
+            ViewModel.TabManager.Tabs.Count,
+            openWindows,
+            _sessionContext.IsPrivateWindow);
+
+        if (action == CtrlWAction.CloseActiveTab)
+        {
+            var targetId = specificTabId ?? ViewModel.TabManager.ActiveTab?.Id;
+            if (targetId is { } id)
+            {
+                if (ViewModel.SplitView.IsEnabled &&
+                    (ViewModel.SplitView.PrimaryTabId == id || ViewModel.SplitView.SecondaryTabId == id))
+                {
+                    ViewModel.SplitView.Exit();
+                }
+
+                if (!ViewModel.TabManager.TryCloseTabOrRequestWindowClose(id))
+                {
+                    _confirmedClose = true;
+                    Close();
+                }
+            }
+            return;
+        }
+
+        if (action == CtrlWAction.CloseApplicationWithOptionalConfirm &&
+            _downloadManager.HasActiveDownloads(privateOnly: false))
+        {
+            var dialog = new ContentDialog
+            {
+                Title = "Downloads in progress",
+                Content = "One or more downloads are still running. Closing the last Mew window will cancel them and exit Mew.",
+                PrimaryButtonText = "Exit Mew",
+                CloseButtonText = "Keep Downloading",
+                DefaultButton = ContentDialogButton.Close
+            };
+            if (await ShowModalDialogAsync(dialog) != ContentDialogResult.Primary)
+            {
+                return;
+            }
+        }
+
+        _confirmedClose = true;
+        Close();
     }
 
     private void EnsureNotFullScreenForOmnibox()
@@ -915,9 +1049,26 @@ public sealed partial class MainWindow : Window
         ViewModel.ToggleFullScreenCommand.Execute(null);
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetFocus")]
+    private static extern IntPtr NativeSetFocus(IntPtr hWnd);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "FindWindowExW", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern IntPtr NativeFindWindowEx(IntPtr hwndParent, IntPtr hwndChildAfter, string lpszClass, string? lpszWindow);
+
+    private void ReclaimXamlWin32Focus()
+    {
+        var topHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        if (topHwnd == IntPtr.Zero) return;
+        var bridge = NativeFindWindowEx(topHwnd, IntPtr.Zero, "Microsoft.UI.Content.DesktopChildSiteBridge", null);
+        NativeSetFocus(bridge != IntPtr.Zero ? bridge : topHwnd);
+    }
+
     private void FocusAddressBar()
     {
         EnsureNotFullScreenForOmnibox();
+        ReclaimXamlWin32Focus();
+        _isAddressBoxFocused = true;
+        UpdateAddressBarVisualState();
         AddressBox.Focus(FocusState.Programmatic);
         AddressBox.SelectAll();
     }
@@ -925,7 +1076,9 @@ public sealed partial class MainWindow : Window
     private void FocusSearchBar()
     {
         EnsureNotFullScreenForOmnibox();
+        ReclaimXamlWin32Focus();
         _isAddressBoxFocused = true;
+        UpdateAddressBarVisualState();
         AddressBox.Focus(FocusState.Programmatic);
         ViewModel.AddressText = "? ";
         AddressBox.SelectionStart = 2;
@@ -1100,7 +1253,9 @@ public sealed partial class MainWindow : Window
             _loggerFactory.CreateLogger<WebView2TabHost>(),
             isPriv,
             profileName,
-            () => _settings.CommandPaletteShortcut);
+            () => _settings.CommandPaletteShortcut,
+            () => _settings.CustomShortcuts,
+            ShouldInterceptEscapeInWebView);
 
         host.StateChanged += h => DispatcherQueue.TryEnqueue(() => OnTabHostStateChanged(h));
         host.FaviconUpdated += (h, img, uri) => DispatcherQueue.TryEnqueue(() =>
@@ -1122,7 +1277,7 @@ public sealed partial class MainWindow : Window
         {
             if (!_isClosed)
             {
-                ViewModel.TabManager.CloseTab(h.TabId);
+                _ = HandleCtrlWCloseAsync(h.TabId);
             }
         });
         host.FullScreenChanged += (_, isFs) => DispatcherQueue.TryEnqueue(() =>
@@ -1150,8 +1305,13 @@ public sealed partial class MainWindow : Window
         });
         host.ShellShortcutPressed += (_, k, mods) => DispatcherQueue.TryEnqueue(() =>
         {
+            if (k == VirtualKey.Escape)
+            {
+                HandleEscapeKey();
+                return;
+            }
             var context = GetCurrentShortcutFocusContext();
-            var cmd = ShortcutRegistry.Resolve((int)k, mods, context, _settings.CommandPaletteShortcut);
+            var cmd = ShortcutRegistry.Resolve((int)k, mods, context, _settings.CommandPaletteShortcut, _settings.CustomShortcuts);
             if (cmd != BrowserShortcutCommand.None)
             {
                 ExecuteShortcutCommand(cmd);
@@ -1887,6 +2047,54 @@ public sealed partial class MainWindow : Window
 
     private async void OnAppWindowClosing(AppWindow sender, AppWindowClosingEventArgs args)
     {
+        if (!_confirmedClose && !_isCloseConfirmationPending)
+        {
+            string? confirmTitle = null;
+            string? confirmBody = null;
+            string? confirmAction = null;
+
+            if (_settings.ConfirmCloseMultipleTabs && ViewModel.TabManager.Tabs.Count > 1)
+            {
+                confirmTitle = $"Close {ViewModel.TabManager.Tabs.Count} tabs?";
+                confirmBody = "This window currently has multiple open tabs.";
+                confirmAction = "Close Window";
+            }
+            else if (!_sessionContext.IsPrivateWindow && _openWindowCountProvider() <= 1 && _downloadManager.HasActiveDownloads(privateOnly: false))
+            {
+                confirmTitle = "Downloads in progress";
+                confirmBody = "One or more downloads are still running. Closing Mew will cancel them.";
+                confirmAction = "Exit Mew";
+            }
+            else if (_sessionContext.IsPrivateWindow && _downloadManager.HasActiveDownloads(privateOnly: true))
+            {
+                confirmTitle = "Private downloads in progress";
+                confirmBody = "Closing this Private window will cancel active private downloads.";
+                confirmAction = "Close Private Window";
+            }
+
+            if (confirmTitle is not null)
+            {
+                args.Cancel = true;
+                _isCloseConfirmationPending = true;
+                var dialog = new ContentDialog
+                {
+                    Title = confirmTitle,
+                    Content = confirmBody,
+                    PrimaryButtonText = confirmAction,
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Close
+                };
+                var res = await ShowModalDialogAsync(dialog);
+                _isCloseConfirmationPending = false;
+                if (res == ContentDialogResult.Primary)
+                {
+                    _confirmedClose = true;
+                    Close();
+                }
+                return;
+            }
+        }
+
         if (!_sessionContext.IsPrivateWindow || _privateCleanupCompleted)
         {
             return;
@@ -2029,8 +2237,11 @@ public sealed partial class MainWindow : Window
         {
             if (_isClosed) return;
             _lastCompletedDownload = item;
-            ViewModel.DownloadToastMessage = $"{item.FileName} saved cleanly.";
-            ViewModel.IsDownloadToastOpen = true;
+            if (_settings.ShowDownloadNotifications)
+            {
+                ViewModel.DownloadToastMessage = $"{item.FileName} saved cleanly.";
+                ViewModel.IsDownloadToastOpen = true;
+            }
         });
     }
 
@@ -2169,11 +2380,9 @@ public sealed partial class MainWindow : Window
             onBookmarksChangedCallback: () =>
             {
                 ViewModel.RefreshBookmarksBar();
-                ViewModel.RefreshQuickPins();
             },
             ownerHwnd: WinRT.Interop.WindowNative.GetWindowHandle(this));
         await ShowModalDialogAsync(dialog);
-        ViewModel.RefreshQuickPins();
         ViewModel.RefreshBookmarksBar();
     }
 
@@ -2200,17 +2409,27 @@ public sealed partial class MainWindow : Window
             focusClearData);
         await ShowModalDialogAsync(dialog);
         ViewModel.RefreshSiteShieldState(tab, host);
-        ViewModel.RefreshQuickPins();
     }
 
     public void ApplyExternalSettingsUpdate()
     {
         if (_isClosed) return;
         ApplyTheme(_settings.Theme);
-        ViewModel.ShowBookmarksBar = _settings.ShowBookmarksBar;
+        MotionSystem.ForceReducedMotion = _settings.ReducedAnimationsOverride;
+        ViewModel.TabManager.OpenNewTabsAtEnd = _settings.OpenNewTabsAtEnd;
+        ViewModel.RefreshToolbarPreferences();
         if (ViewModel.ShowBookmarksBar) ViewModel.RefreshBookmarksBar();
+        ViewModel.Sidebar.ApplySettings();
+        ViewModel.RefreshQuickPins();
+        ViewModel.ReaderFontSize = _settings.ReaderFontSize;
+        ViewModel.IsReaderDarkTheme = _settings.ReaderDarkBackground;
+        if (ViewModel.IsReaderModeOpen)
+        {
+            _ = RenderCurrentReaderArticleAsync();
+        }
         _lifecycleCoordinator.SyncTimerState();
         ViewModel.RefreshShortcutHints();
+        DispatcherQueue.TryEnqueue(UpdateTitleBarPassthroughRegions);
         SiteZoomStore.PropagateDefaultZoomToTabs(
             ViewModel.TabManager.Tabs,
             _sessionContext.IsPrivateWindow,
@@ -2265,12 +2484,39 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    private async Task ShowSettingsDialogAsync()
+    private async Task<CoreWebView2Profile?> GetOrEnsureNormalProfileForExtensionsAsync()
+    {
+        if (_sessionContext.IsPrivateWindow)
+        {
+            return null;
+        }
+
+        foreach (var host in _tabHosts.Values)
+        {
+            if (host.Core?.Profile is { } existingProfile)
+            {
+                return existingProfile;
+            }
+        }
+
+        var tab = ViewModel.TabManager.Tabs.FirstOrDefault(t => !t.IsPrivate);
+        if (tab is null) return null;
+        var createdHost = GetOrCreateTabHost(tab);
+        await createdHost.EnsureInitializedAsync();
+        return createdHost.Core?.Profile;
+    }
+
+    private async Task ShowSettingsDialogAsync(string initialSection = "general")
     {
         var dialog = new SettingsDialog(
             _settings,
             _sessionContext.Coordinator?.BackupDatabaseBeforeUpdate,
-            _sessionContext.Coordinator?.RequestGracefulShutdownForUpdate);
+            _sessionContext.Coordinator?.RequestGracefulShutdownForUpdate,
+            null,
+            GetOrEnsureNormalProfileForExtensionsAsync,
+            () => { _ = ShowPrivacyDialogAsync(focusClearData: false); },
+            initialSection,
+            _sessionContext.IsPrivateWindow);
         if (await ShowModalDialogAsync(dialog) == ContentDialogResult.Primary)
         {
             await _settingsStore.SaveAsync(_settings);
@@ -2531,6 +2777,9 @@ public sealed partial class MainWindow : Window
         ViewModel.RefreshShortcutHints();
     }
 
+    private void MenuCloseTab_Click(object sender, RoutedEventArgs e)
+        => _ = HandleCtrlWCloseAsync();
+
     private void MenuStartPage_Click(object sender, RoutedEventArgs e)
     {
         if (ViewModel.FocusedTargetTab is { } tab)
@@ -2546,12 +2795,186 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void QuickPin_Click(object sender, RoutedEventArgs e)
+    private async void AddQuickPinBtn_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string url } && !string.IsNullOrWhiteSpace(url))
+        await PromptQuickPinDialogAsync(existing: null);
+    }
+
+    private async void QuickPinsGrid_ItemClick(object sender, ItemClickEventArgs e)
+    {
+        if (e.ClickedItem is QuickPinItemViewModel pin && !string.IsNullOrWhiteSpace(pin.Url))
         {
-            await ViewModel.SubmitAddressAsync(url);
+            await ViewModel.SubmitAddressAsync(pin.Url);
         }
+    }
+
+    private void QuickPin_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: QuickPinItemViewModel pin } &&
+            e.GetCurrentPoint(null).Properties.PointerUpdateKind == PointerUpdateKind.MiddleButtonPressed)
+        {
+            e.Handled = true;
+            var created = ViewModel.TabManager.CreateTab(
+                url: pin.Url,
+                title: pin.Title,
+                activate: true,
+                isPrivate: _sessionContext.IsPrivateWindow);
+            _ = NavigateTabAsync(created.Id, pin.Url);
+        }
+    }
+
+    private void QuickPin_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: QuickPinItemViewModel pin } fe) return;
+        e.Handled = true;
+
+        int index = ViewModel.QuickPins.IndexOf(pin);
+        var flyout = new MenuFlyout();
+
+        var openNewTab = new MenuFlyoutItem { Text = "Open in New Tab", Icon = new FontIcon { Glyph = "\uE8A7" } };
+        openNewTab.Click += (_, _) =>
+        {
+            var created = ViewModel.TabManager.CreateTab(url: pin.Url, title: pin.Title, activate: true, isPrivate: _sessionContext.IsPrivateWindow);
+            _ = NavigateTabAsync(created.Id, pin.Url);
+        };
+        flyout.Items.Add(openNewTab);
+
+        var editItem = new MenuFlyoutItem { Text = "Edit Shortcut...", Icon = new FontIcon { Glyph = "\uE70F" } };
+        editItem.Click += async (_, _) => await PromptQuickPinDialogAsync(pin);
+        flyout.Items.Add(editItem);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        if (index > 0)
+        {
+            var moveLeft = new MenuFlyoutItem { Text = "Move Left", Icon = new FontIcon { Glyph = "\uE72B" } };
+            moveLeft.Click += (_, _) => ViewModel.MoveQuickPin(pin.Id, -1);
+            flyout.Items.Add(moveLeft);
+        }
+        if (index >= 0 && index < ViewModel.QuickPins.Count - 1)
+        {
+            var moveRight = new MenuFlyoutItem { Text = "Move Right", Icon = new FontIcon { Glyph = "\uE72A" } };
+            moveRight.Click += (_, _) => ViewModel.MoveQuickPin(pin.Id, 1);
+            flyout.Items.Add(moveRight);
+        }
+
+        var removeItem = new MenuFlyoutItem { Text = "Remove", Icon = new FontIcon { Glyph = "\uE74D" } };
+        removeItem.Click += (_, _) => ViewModel.RemoveQuickPin(pin.Id);
+        flyout.Items.Add(removeItem);
+
+        flyout.ShowAt(fe, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = e.GetPosition(fe) });
+    }
+
+    private async Task PromptQuickPinDialogAsync(QuickPinItemViewModel? existing)
+    {
+        var titleBox = new TextBox
+        {
+            Header = "Name",
+            PlaceholderText = "e.g. GitHub",
+            Text = existing?.Title ?? string.Empty
+        };
+        var urlBox = new TextBox
+        {
+            Header = "URL",
+            PlaceholderText = "https://example.com",
+            Text = existing?.Url ?? string.Empty
+        };
+        var errorText = new TextBlock
+        {
+            Foreground = new SolidColorBrush(ColorHelper.FromArgb(255, 224, 96, 96)),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap,
+            Visibility = Visibility.Collapsed
+        };
+
+        var panel = new StackPanel { Spacing = 10, MinWidth = 320 };
+        panel.Children.Add(titleBox);
+        panel.Children.Add(urlBox);
+        panel.Children.Add(errorText);
+
+        var dialog = new ContentDialog
+        {
+            Title = existing is null ? "Add Shortcut" : "Edit Shortcut",
+            Content = panel,
+            PrimaryButtonText = existing is null ? "Add" : "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary
+        };
+
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            string? err;
+            bool ok = existing is null
+                ? ViewModel.TryAddQuickPin(titleBox.Text, urlBox.Text, out err)
+                : ViewModel.TryEditQuickPin(existing.Id, titleBox.Text, urlBox.Text, out err);
+            if (!ok)
+            {
+                args.Cancel = true;
+                errorText.Text = err ?? "Invalid shortcut.";
+                errorText.Visibility = Visibility.Visible;
+            }
+        };
+
+        await ShowModalDialogAsync(dialog);
+    }
+
+    private void Toolbar_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (e.OriginalSource is DependencyObject src &&
+            (IsDescendantOf(src, AddressBarBorder) || src is TextBox))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var flyout = new MenuFlyout();
+
+        void AddToolbarToggle(string label, Func<bool> getter, Action<bool> setter)
+        {
+            var item = new ToggleMenuFlyoutItem
+            {
+                Text = label,
+                IsChecked = getter()
+            };
+            item.Click += async (_, _) =>
+            {
+                setter(item.IsChecked);
+                await _settingsStore.SaveAsync(_settings);
+                if (_sessionContext.Coordinator?.BroadcastSettingsChanged is { } broadcast)
+                    broadcast();
+                else
+                    ApplyExternalSettingsUpdate();
+            };
+            flyout.Items.Add(item);
+        }
+
+        AddToolbarToggle("Show Home button", () => _settings.ShowHomeButtonOnToolbar, v => _settings.ShowHomeButtonOnToolbar = v);
+        AddToolbarToggle("Show Sidebar button", () => _settings.ShowSidebarButtonOnToolbar, v => _settings.ShowSidebarButtonOnToolbar = v);
+        AddToolbarToggle("Show Bookmarks button", () => _settings.ShowBookmarksButtonOnToolbar, v => _settings.ShowBookmarksButtonOnToolbar = v);
+        AddToolbarToggle("Show History button", () => _settings.ShowHistoryButtonOnToolbar, v => _settings.ShowHistoryButtonOnToolbar = v);
+        AddToolbarToggle("Show Downloads button", () => _settings.ShowDownloadsButtonOnToolbar, v => _settings.ShowDownloadsButtonOnToolbar = v);
+        AddToolbarToggle("Show Split View button", () => _settings.ShowSplitViewButtonOnToolbar, v => _settings.ShowSplitViewButtonOnToolbar = v);
+        AddToolbarToggle("Show Bookmarks bar", () => _settings.ShowBookmarksBar, v => _settings.ShowBookmarksBar = v);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        var customiseItem = new MenuFlyoutItem { Text = "Customise Toolbar...", Icon = new FontIcon { Glyph = "\uE713" } };
+        customiseItem.Click += async (_, _) => await ShowSettingsDialogAsync("appearance");
+        flyout.Items.Add(customiseItem);
+
+        var restoreItem = new MenuFlyoutItem { Text = "Restore Default Toolbar", Icon = new FontIcon { Glyph = "\uE777" } };
+        restoreItem.Click += async (_, _) =>
+        {
+            _settings.RestoreDefaultToolbar();
+            await _settingsStore.SaveAsync(_settings);
+            if (_sessionContext.Coordinator?.BroadcastSettingsChanged is { } broadcast)
+                broadcast();
+            else
+                ApplyExternalSettingsUpdate();
+        };
+        flyout.Items.Add(restoreItem);
+
+        flyout.ShowAt(TitleBarGrid, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = e.GetPosition(TitleBarGrid) });
     }
 
     private void SiteShieldFlyout_Opening(object sender, object e)

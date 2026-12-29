@@ -38,6 +38,7 @@ public partial class App : Application
     private AppPaths? _appPaths;
     private string? _verifyDataDir;
     private bool _isVerifyMode;
+    private bool _preserveVerifyDataDir;
     private bool _wasCrashRecovered;
     private Mutex? _instanceMutex;
     private CancellationTokenSource? _pipeCts;
@@ -80,13 +81,24 @@ public partial class App : Application
         var stage4Arg = cmdArgs.FirstOrDefault(a => a.StartsWith("--stage4-security-privacy=", StringComparison.OrdinalIgnoreCase));
         var stage6Arg = cmdArgs.FirstOrDefault(a => a.StartsWith("--stage6-polish=", StringComparison.OrdinalIgnoreCase));
         var m1Arg = cmdArgs.FirstOrDefault(a => a.StartsWith("--m1-security=", StringComparison.OrdinalIgnoreCase));
-        bool isVerifyMode = verifyArg is not null || auditArg is not null || uxAuditArg is not null || stage1Arg is not null || stage2Arg is not null || stage3Arg is not null || stage4Arg is not null || stage6Arg is not null || m1Arg is not null;
+        var masterUiArg = cmdArgs.FirstOrDefault(a => a.StartsWith("--verify-master-ui=", StringComparison.OrdinalIgnoreCase));
+        var masterUiRestartArg = cmdArgs.FirstOrDefault(a => a.StartsWith("--verify-master-ui-restart=", StringComparison.OrdinalIgnoreCase));
+        var verifyDirArg = cmdArgs.FirstOrDefault(a => a.StartsWith("--verify-data-dir=", StringComparison.OrdinalIgnoreCase));
+        bool isVerifyMode = verifyArg is not null || auditArg is not null || uxAuditArg is not null || stage1Arg is not null || stage2Arg is not null || stage3Arg is not null || stage4Arg is not null || stage6Arg is not null || m1Arg is not null || masterUiArg is not null || masterUiRestartArg is not null;
         string? launchTarget = ExtractLaunchTargetUri(cmdArgs);
 
         _isVerifyMode = isVerifyMode;
-        _verifyDataDir = isVerifyMode
-            ? Path.Combine(Path.GetTempPath(), $"MewBrowserVerify_{Environment.ProcessId}")
-            : null;
+        if (verifyDirArg is not null)
+        {
+            _verifyDataDir = verifyDirArg["--verify-data-dir=".Length..].Trim('"');
+            _preserveVerifyDataDir = true;
+        }
+        else
+        {
+            _verifyDataDir = isVerifyMode
+                ? Path.Combine(Path.GetTempPath(), $"MewBrowserVerify_{Environment.ProcessId}")
+                : null;
+        }
         var paths = new AppPaths(_verifyDataDir);
         _appPaths = paths;
         paths.EnsureDirectoriesExist();
@@ -181,7 +193,39 @@ public partial class App : Application
         logger.LogInformation("MainWindow activated in {ElapsedMs} ms (CrashRecovered={Recovered})",
             activationMs, _wasCrashRecovered);
 
-        if (m1Arg is not null)
+        if (masterUiArg is not null)
+        {
+            var outPath = masterUiArg["--verify-master-ui=".Length..].Trim('"');
+            await LiveVerificationRunner.RunMasterUiVerificationAsync(
+                _mainWindow,
+                () => CreateBrowserWindow(isPrivateWindow: false),
+                () => CreateBrowserWindow(isPrivateWindow: true),
+                _openWindows,
+                _serviceProvider.GetRequiredService<BrowserSettings>(),
+                _serviceProvider.GetRequiredService<SettingsStore>(),
+                _serviceProvider.GetRequiredService<QuickPinStore>(),
+                _serviceProvider.GetRequiredService<BookmarkStore>(),
+                _serviceProvider.GetRequiredService<HistoryStore>(),
+                _serviceProvider.GetRequiredService<DownloadStore>(),
+                _serviceProvider.GetRequiredService<Browser.Downloads.DownloadManagerService>(),
+                _serviceProvider.GetRequiredService<FaviconCacheService>(),
+                _serviceProvider.GetRequiredService<Browser.Core.AdBlocking.FilterEngine>(),
+                _serviceProvider.GetRequiredService<Browser.Core.AdBlocking.FilterListUpdater>(),
+                _serviceProvider.GetRequiredService<AdBlockStore>(),
+                _serviceProvider.GetRequiredService<SitePermissionStore>(),
+                _serviceProvider.GetRequiredService<Browser.Privacy.PrivacyService>(),
+                outPath);
+        }
+        else if (masterUiRestartArg is not null)
+        {
+            var outPath = masterUiRestartArg["--verify-master-ui-restart=".Length..].Trim('"');
+            await LiveVerificationRunner.RunMasterUiRestartCheckAsync(
+                _mainWindow,
+                _serviceProvider.GetRequiredService<BrowserSettings>(),
+                _serviceProvider.GetRequiredService<QuickPinStore>(),
+                outPath);
+        }
+        else if (m1Arg is not null)
         {
             var outPath = m1Arg["--m1-security=".Length..].Trim('"');
             await LiveVerificationRunner.RunM1SecuritySuiteAsync(
@@ -447,7 +491,10 @@ public partial class App : Application
         var adBlockStore = sp.GetRequiredService<AdBlockStore>();
         var permissionStore = sp.GetRequiredService<SitePermissionStore>();
 
-        var tabManager = new TabManager();
+        var tabManager = new TabManager
+        {
+            OpenNewTabsAtEnd = settings.OpenNewTabsAtEnd
+        };
         var workspaceManager = new WorkspaceManager(tabManager);
         var splitView = new SplitViewState();
 
@@ -505,7 +552,9 @@ public partial class App : Application
             filterEngine,
             adBlockStore,
             permissionStore,
-            ctx);
+            ctx,
+            sp.GetRequiredService<QuickPinStore>(),
+            faviconCache);
 
         int windowIndex = _openWindows.Count;
         bool persistBounds = !isPrivateWindow && !_isVerifyMode;
@@ -641,7 +690,7 @@ public partial class App : Application
             StartupRecoveryPolicy.ClearOnCleanShutdown(_appPaths);
         }
 
-        if (_isVerifyMode && _verifyDataDir is not null)
+        if (_isVerifyMode && _verifyDataDir is not null && !_preserveVerifyDataDir)
         {
             try
             {
@@ -862,10 +911,12 @@ public partial class App : Application
 
         var settingsStore = new SettingsStore(db);
         var settings = settingsStore.Load();
+        Browser.UI.MotionSystem.ForceReducedMotion = settings.ReducedAnimationsOverride;
         services.AddSingleton(settingsStore);
         services.AddSingleton(settings);
 
         services.AddSingleton<BookmarkStore>();
+        services.AddSingleton<QuickPinStore>();
         services.AddSingleton<HistoryStore>();
         services.AddSingleton<DownloadStore>();
         services.AddSingleton<WorkspaceStore>();

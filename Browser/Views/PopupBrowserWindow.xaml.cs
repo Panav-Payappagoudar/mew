@@ -71,7 +71,8 @@ public sealed partial class PopupBrowserWindow : Window
         ApplyTheme(theme);
         ConfigureChromeAndBounds(features);
 
-        _host = new WebView2TabHost(
+        WebView2TabHost? createdHost = null;
+        createdHost = new WebView2TabHost(
             _popupId,
             environmentService,
             faviconCache,
@@ -82,7 +83,10 @@ public sealed partial class PopupBrowserWindow : Window
             loggerFactory.CreateLogger<WebView2TabHost>(),
             isPrivate,
             profileName,
-            () => settings.CommandPaletteShortcut);
+            () => settings.CommandPaletteShortcut,
+            () => settings.CustomShortcuts,
+            () => createdHost?.IsLoading == true);
+        _host = createdHost;
 
         _host.StateChanged += h => DispatcherQueue.TryEnqueue(() => UpdateFromHost(h));
         _host.WindowCloseRequested += _ => DispatcherQueue.TryEnqueue(() =>
@@ -300,53 +304,58 @@ public sealed partial class PopupBrowserWindow : Window
 
     private bool HandleShortcut(VirtualKey key, ShortcutModifiers mods)
     {
-        if (mods == ShortcutModifiers.Control && key is VirtualKey.W or VirtualKey.F4)
+        if (key == VirtualKey.Escape && _host.IsLoading)
         {
-            Close();
+            _host.Stop();
             return true;
         }
-        if (mods == ShortcutModifiers.Control && key == VirtualKey.R ||
-            mods == ShortcutModifiers.None && key == VirtualKey.F5)
+
+        var cmd = ShortcutRegistry.Resolve(
+            (int)key,
+            mods,
+            ShortcutFocusContext.WebPage,
+            _settings.CommandPaletteShortcut,
+            _settings.CustomShortcuts);
+
+        switch (cmd)
         {
-            _host.Reload();
-            return true;
+            case BrowserShortcutCommand.CloseTab:
+            case BrowserShortcutCommand.CloseWindow:
+                Close();
+                return true;
+            case BrowserShortcutCommand.Reload:
+                _host.Reload();
+                return true;
+            case BrowserShortcutCommand.HardReload:
+                _ = _host.HardReloadAsync();
+                return true;
+            case BrowserShortcutCommand.GoBack:
+                if (_host.CanGoBack) _host.GoBack();
+                return true;
+            case BrowserShortcutCommand.GoForward:
+                if (_host.CanGoForward) _host.GoForward();
+                return true;
+            case BrowserShortcutCommand.OpenDevTools:
+                _host.OpenDevTools();
+                return true;
+            case BrowserShortcutCommand.Print:
+                _host.Print();
+                return true;
+            case BrowserShortcutCommand.SavePage:
+                _ = _host.SavePageAsync();
+                return true;
+            case BrowserShortcutCommand.ZoomIn:
+                _ = _host.SetZoomFactorAsync(Math.Min(2.5, _host.ZoomFactor + 0.1));
+                return true;
+            case BrowserShortcutCommand.ZoomOut:
+                _ = _host.SetZoomFactorAsync(Math.Max(0.5, _host.ZoomFactor - 0.1));
+                return true;
+            case BrowserShortcutCommand.ResetZoom:
+                _ = _host.SetZoomFactorAsync(1.0);
+                return true;
+            default:
+                return false;
         }
-        if (mods == (ShortcutModifiers.Control | ShortcutModifiers.Shift) && key == VirtualKey.R)
-        {
-            _ = _host.HardReloadAsync();
-            return true;
-        }
-        if (mods == ShortcutModifiers.Alt && key == VirtualKey.Left)
-        {
-            if (_host.CanGoBack) _host.GoBack();
-            return true;
-        }
-        if (mods == ShortcutModifiers.Alt && key == VirtualKey.Right)
-        {
-            if (_host.CanGoForward) _host.GoForward();
-            return true;
-        }
-        if (key == VirtualKey.F12 || (mods == (ShortcutModifiers.Control | ShortcutModifiers.Shift) && key == VirtualKey.I))
-        {
-            _host.OpenDevTools();
-            return true;
-        }
-        if (mods == ShortcutModifiers.Control && ((int)key is ShortcutRegistry.VkOemPlus or ShortcutRegistry.VkAdd))
-        {
-            _ = _host.SetZoomFactorAsync(Math.Min(2.5, _host.ZoomFactor + 0.1));
-            return true;
-        }
-        if (mods == ShortcutModifiers.Control && ((int)key is ShortcutRegistry.VkOemMinus or ShortcutRegistry.VkSubtract))
-        {
-            _ = _host.SetZoomFactorAsync(Math.Max(0.5, _host.ZoomFactor - 0.1));
-            return true;
-        }
-        if (mods == ShortcutModifiers.Control && ((int)key is ShortcutRegistry.Vk0 or ShortcutRegistry.VkNumPad0))
-        {
-            _ = _host.SetZoomFactorAsync(1.0);
-            return true;
-        }
-        return false;
     }
 
     private void OnPopupClosed(object sender, WindowEventArgs args)

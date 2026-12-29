@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using Browser.Core.Core;
 using Browser.Core.Storage;
 using Browser.Core.Utilities;
@@ -219,7 +220,14 @@ public sealed class DownloadManagerService
         }
     }
 
-    public void HandleDownloadStarting(
+    public bool HasActiveDownloads(bool? privateOnly = null)
+    {
+        return Downloads.Any(d =>
+            (d.IsInProgress || d.IsPaused) &&
+            (privateOnly is null || d.IsPrivate == privateOnly.Value));
+    }
+
+    public async void HandleDownloadStarting(
         CoreWebView2DownloadStartingEventArgs args,
         DispatcherQueue dispatcher,
         bool isPrivate)
@@ -229,8 +237,57 @@ public sealed class DownloadManagerService
         var defaultFileName = SanitizeFileName(Path.GetFileName(args.ResultFilePath));
 
         var uniquePath = GetUniquePath(targetDir, defaultFileName);
-        args.ResultFilePath = uniquePath;
-        args.Handled = true;
+
+        if (_settings.AskWhereToSaveDownloads && NativeWin32WindowHelper.GetActiveWindow() is var hwnd && hwnd != IntPtr.Zero)
+        {
+            var deferral = args.GetDeferral();
+            var tcs = new System.Threading.Tasks.TaskCompletionSource<string?>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+            dispatcher.TryEnqueue(async () =>
+            {
+                try
+                {
+                    var picker = new Windows.Storage.Pickers.FileSavePicker
+                    {
+                        SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads,
+                        SuggestedFileName = Path.GetFileNameWithoutExtension(defaultFileName)
+                    };
+                    var ext = Path.GetExtension(defaultFileName);
+                    if (!string.IsNullOrWhiteSpace(ext))
+                    {
+                        picker.FileTypeChoices.Add($"File (*{ext})", [ext]);
+                    }
+                    else
+                    {
+                        picker.FileTypeChoices.Add("All Files", ["."]);
+                    }
+                    WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
+                    var picked = await picker.PickSaveFileAsync();
+                    tcs.TrySetResult(picked?.Path);
+                }
+                catch
+                {
+                    tcs.TrySetResult(uniquePath);
+                }
+            });
+
+            var chosenPath = await tcs.Task;
+            if (string.IsNullOrWhiteSpace(chosenPath))
+            {
+                args.Cancel = true;
+                args.Handled = true;
+                deferral.Complete();
+                return;
+            }
+            uniquePath = chosenPath;
+            args.ResultFilePath = uniquePath;
+            args.Handled = true;
+            deferral.Complete();
+        }
+        else
+        {
+            args.ResultFilePath = uniquePath;
+            args.Handled = true;
+        }
 
         var vm = new DownloadItemViewModel(
             Guid.NewGuid(),
@@ -528,4 +585,10 @@ public sealed class DownloadManagerService
 
         return Path.Combine(directory, $"{stem}_{Guid.NewGuid():N}{ext}");
     }
+}
+
+internal static class NativeWin32WindowHelper
+{
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    public static extern IntPtr GetActiveWindow();
 }
