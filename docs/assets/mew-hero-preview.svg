@@ -1,86 +1,69 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 460" width="920" height="460" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 480" width="920" height="480" fill="none">
   <defs>
-    <linearGradient id="bgGlow" x1="0" y1="0" x2="920" y2="460" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0D1017"/>
-      <stop offset="55%" stop-color="#111316"/>
-      <stop offset="100%" stop-color="#0B0E14"/>
+    <linearGradient id="bgHero" x1="0" y1="0" x2="920" y2="480" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B0E14"/>
+      <stop offset="50%" stop-color="#111318"/>
+      <stop offset="100%" stop-color="#0A0D12"/>
     </linearGradient>
     <linearGradient id="accentGrad" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#5B8AF0"/>
-      <stop offset="100%" stop-color="#7AA6FF"/>
-    </linearGradient>
-    <linearGradient id="greenGrad" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0%" stop-color="#34D399"/>
       <stop offset="100%" stop-color="#5EC29A"/>
     </linearGradient>
-    <clipPath id="shellClip">
-      <rect x="24" y="20" width="872" height="420" rx="14"/>
+    <clipPath id="winClip">
+      <rect x="24" y="20" width="872" height="440" rx="14"/>
     </clipPath>
-    <filter id="dropShadow" x="-10%" y="-10%" width="130%" height="130%">
-      <feDropShadow dx="8" dy="10" stdDeviation="14" flood-color="#000000" flood-opacity="0.55"/>
+    <filter id="shadowHero" x="-12%" y="-12%" width="130%" height="130%">
+      <feDropShadow dx="8" dy="12" stdDeviation="16" flood-color="#000000" flood-opacity="0.65"/>
     </filter>
     <style>
-      .mono { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; }
       .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+      .mono { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; }
 
-      @keyframes sidebarSlide {
-        0%, 18%   { transform: translateX(0px); }
-        28%, 68%  { transform: translateX(158px); }
-        78%, 100% { transform: translateX(0px); }
+      @keyframes sidebarGlide {
+        0%, 16%   { transform: translateX(0px); }
+        28%, 68%  { transform: translateX(162px); }
+        80%, 100% { transform: translateX(0px); }
       }
-      @keyframes sidebarFade {
+      @keyframes labelReveal {
         0%, 18%   { opacity: 0; }
         30%, 66%  { opacity: 1; }
-        76%, 100% { opacity: 0; }
+        78%, 100% { opacity: 0; }
       }
-      @keyframes palettePop {
-        0%, 34%   { opacity: 0; transform: translateY(-8px) scale(0.98); }
+      @keyframes paletteFloat {
+        0%, 34%   { opacity: 0; transform: translateY(-10px) scale(0.97); }
         42%, 64%  { opacity: 1; transform: translateY(0px) scale(1); }
-        72%, 100% { opacity: 0; transform: translateY(-6px) scale(0.98); }
+        72%, 100% { opacity: 0; transform: translateY(-6px) scale(0.97); }
       }
-      @keyframes pulseDot {
-        0%, 100% { opacity: 0.45; r: 3.2; }
-        50%      { opacity: 1;    r: 4.3; }
+      @keyframes dotPulse {
+        0%, 100% { opacity: 0.5; r: 3.4; }
+        50%      { opacity: 1;   r: 4.5; }
       }
-      @keyframes ecoBlink {
-        0%, 100% { opacity: 0.72; }
+      @keyframes barBreathe {
+        0%, 100% { opacity: 0.78; }
         50%      { opacity: 1; }
       }
-
-      .hoverOverlayGroup {
-        animation: sidebarSlide 7.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-      }
-      .hoverOverlayText {
-        animation: sidebarFade 7.5s ease-in-out infinite;
-      }
-      .paletteCard {
-        transform-origin: 480px 150px;
-        animation: palettePop 7.5s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-      }
-      .livePulse {
-        animation: pulseDot 2.4s ease-in-out infinite;
-      }
-      .ecoBadge {
-        animation: ecoBlink 3s ease-in-out infinite;
-      }
+      .railSlide { animation: sidebarGlide 8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+      .railText  { animation: labelReveal 8s ease-in-out infinite; }
+      .cmdCard   { transform-origin: 495px 150px; animation: paletteFloat 8s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+      .pulse     { animation: dotPulse 2.4s ease-in-out infinite; }
+      .breathe   { animation: barBreathe 3s ease-in-out infinite; }
     </style>
   </defs>
 
-  <!-- Outer ambient canvas -->
-  <rect width="920" height="460" rx="18" fill="url(#bgGlow)"/>
-  <circle cx="170" cy="70" r="180" fill="#5B8AF0" fill-opacity="0.06"/>
-  <circle cx="780" cy="400" r="200" fill="#5EC29A" fill-opacity="0.045"/>
+  <!-- Canvas & subtle glow -->
+  <rect width="920" height="480" rx="18" fill="url(#bgHero)"/>
+  <circle cx="150" cy="80" r="210" fill="#5B8AF0" fill-opacity="0.06"/>
+  <circle cx="770" cy="400" r="220" fill="#5EC29A" fill-opacity="0.05"/>
 
-  <!-- Browser Window Frame -->
-  <g clip-path="url(#shellClip)">
-    <rect x="24" y="20" width="872" height="420" fill="#111316"/>
+  <g clip-path="url(#winClip)">
+    <rect x="24" y="20" width="872" height="440" fill="#111316"/>
 
-    <!-- Top Chrome / Address Titlebar -->
-    <rect x="24" y="20" width="872" height="46" fill="#15171B"/>
-    <line x1="24" y1="66" x2="896" y2="66" stroke="#262B35" stroke-width="1"/>
+    <!-- Top Chrome -->
+    <rect x="24" y="20" width="872" height="48" fill="#15171B"/>
+    <line x1="24" y1="68" x2="896" y2="68" stroke="#262B35" stroke-width="1"/>
 
-    <!-- Left nav controls -->
-    <g transform="translate(42, 34)" stroke="#939BA8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Nav glyphs -->
+    <g transform="translate(42, 35)" stroke="#939BA8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
       <path d="M8 4 L3 9 L8 14"/>
       <path d="M24 4 L29 9 L24 14" opacity="0.45"/>
       <path d="M48 6 A5 5 0 1 1 43 11"/>
@@ -88,145 +71,152 @@
     </g>
 
     <!-- Address pill -->
-    <rect x="220" y="29" width="440" height="28" rx="7" fill="#191C22" stroke="#2A303C" stroke-width="1"/>
-    <circle cx="238" cy="43" r="4" fill="#5EC29A" class="livePulse"/>
-    <text x="250" y="47" class="mono" font-size="11.5" fill="#ECEFF4">github.com/Panav-Payappagoudar/mew</text>
-    <rect x="598" y="34" width="52" height="18" rx="4" fill="#1F2C44"/>
-    <text x="606" y="46.5" class="mono" font-size="9.5" fill="#7AA6FF">TLS 1.3</text>
+    <rect x="200" y="30" width="446" height="28" rx="7" fill="#191C22" stroke="#2B303C"/>
+    <circle cx="218" cy="44" r="4" fill="#5EC29A" class="pulse"/>
+    <text x="231" y="48" class="mono" font-size="11.5" fill="#ECEFF4">github.com/Panav-Payappagoudar/mew</text>
+    <rect x="578" y="35" width="58" height="18" rx="4" fill="#1C3B2F"/>
+    <text x="587" y="47.5" class="mono" font-size="9.5" fill="#5EC29A">0.47% CPU</text>
 
-    <!-- Right toolbar icons + Split indicator -->
-    <rect x="752" y="34" width="54" height="18" rx="4" fill="#1D2027" stroke="#2A303C"/>
-    <text x="760" y="46.5" class="mono" font-size="9.5" fill="#939BA8">Ctrl+\</text>
-    <g transform="translate(836, 37)" fill="#636A78">
+    <!-- Right live RAM badge -->
+    <rect x="664" y="31" width="166" height="26" rx="6" fill="#1A1E26" stroke="#2A303C" class="breathe"/>
+    <circle cx="678" cy="44" r="3.5" fill="#5B8AF0"/>
+    <text x="688" y="48" class="mono" font-size="10.5" fill="#ECEFF4">Idle: 184 MB · 1 proc</text>
+    <g transform="translate(850, 38)" fill="#636A78">
       <circle cx="0" cy="6" r="1.4"/>
-      <circle cx="14" cy="6" r="1.4"/>
-      <circle cx="28" cy="6" r="1.4"/>
+      <circle cx="12" cy="6" r="1.4"/>
+      <circle cx="24" cy="6" r="1.4"/>
     </g>
 
-    <!-- Static Content Area (NOTICE: stays rock-steady while sidebar hovers!) -->
-    <g id="contentCanvas">
-      <!-- Split View Left Pane -->
-      <rect x="78" y="66" width="407" height="374" fill="#111316"/>
-      <rect x="78" y="66" width="407" height="3" fill="url(#accentGrad)"/>
+    <!-- Main Viewport (Locked steady - zero reflow on sidebar hover!) -->
+    <g id="viewportStatic">
+      <!-- Left Split Pane -->
+      <rect x="78" y="68" width="407" height="392" fill="#111316"/>
+      <rect x="78" y="68" width="407" height="3" fill="url(#accentGrad)"/>
 
-      <!-- Left pane content skeleton -->
-      <rect x="108" y="96" width="134" height="18" rx="4" fill="#1D2027"/>
-      <text x="118" y="109" class="mono" font-size="10.5" fill="#7AA6FF">Primary · Active</text>
+      <text x="110" y="106" class="mono" font-size="10.5" fill="#7AA6FF">PRIMARY PANE · ACTIVE RENDERER</text>
+      <text x="110" y="136" class="sans" font-size="20" font-weight="700" fill="#ECEFF4">Quiet speed on Windows.</text>
+      <text x="110" y="160" class="sans" font-size="12" fill="#939BA8">Built in C# + WinUI 3 using Windows' shared WebView2 runtime.</text>
 
-      <rect x="108" y="130" width="338" height="22" rx="5" fill="#1B1F27"/>
-      <rect x="108" y="164" width="290" height="12" rx="4" fill="#171A21"/>
-      <rect x="108" y="186" width="318" height="12" rx="4" fill="#171A21"/>
-      <rect x="108" y="208" width="250" height="12" rx="4" fill="#171A21"/>
+      <!-- Live RAM Card inside page -->
+      <rect x="110" y="184" width="340" height="128" rx="9" fill="#161920" stroke="#262B35"/>
+      <text x="128" y="210" class="sans" font-size="12" font-weight="600" fill="#ECEFF4">Process-Tree Memory Control</text>
 
-      <!-- Card inside left pane -->
-      <rect x="108" y="242" width="338" height="118" rx="8" fill="#161920" stroke="#262B35"/>
-      <text x="126" y="268" class="sans" font-size="12.5" font-weight="600" fill="#ECEFF4">Native WinUI 3 + Lazy WebView2</text>
-      <text x="126" y="290" class="sans" font-size="11" fill="#939BA8">Blank tabs spin up 0 engine processes.</text>
-      <text x="126" y="308" class="sans" font-size="11" fill="#939BA8">Hovering the sidebar never reflows web pages.</text>
-      <rect x="126" y="324" width="108" height="20" rx="5" fill="#1F2C44"/>
-      <text x="137" y="337.5" class="mono" font-size="9.8" fill="#7AA6FF">EcoQoS Ready</text>
-      <rect x="242" y="324" width="112" height="20" rx="5" fill="#1C3B2F" class="ecoBadge"/>
-      <text x="252" y="337.5" class="mono" font-size="9.8" fill="#5EC29A">-17.8% Active RAM</text>
+      <text x="128" y="236" class="mono" font-size="10.5" fill="#939BA8">Blank Tab</text>
+      <rect x="218" y="226" width="120" height="12" rx="3" fill="#1F2C44"/>
+      <rect x="218" y="226" width="34" height="12" rx="3" fill="#5EC29A"/>
+      <text x="346" y="236" class="mono" font-size="10" fill="#5EC29A">-76% vs Edge</text>
 
-      <!-- Split View Divider -->
-      <rect x="485" y="66" width="4" height="374" fill="#222732"/>
+      <text x="128" y="262" class="mono" font-size="10.5" fill="#939BA8">Close 9 Tabs</text>
+      <rect x="218" y="252" width="120" height="12" rx="3" fill="#1F2C44"/>
+      <rect x="218" y="252" width="64" height="12" rx="3" fill="#5B8AF0"/>
+      <text x="346" y="262" class="mono" font-size="10" fill="#7AA6FF">-47% vs Edge</text>
 
-      <!-- Split View Right Pane -->
-      <rect x="489" y="66" width="407" height="374" fill="#121419"/>
-      <rect x="518" y="96" width="144" height="18" rx="4" fill="#1D2027"/>
-      <text x="528" y="109" class="mono" font-size="10.5" fill="#939BA8">Secondary · Split View</text>
+      <text x="128" y="288" class="mono" font-size="10.5" fill="#939BA8">4 Live Tabs</text>
+      <rect x="218" y="278" width="120" height="12" rx="3" fill="#1F2C44"/>
+      <rect x="218" y="278" width="84" height="12" rx="3" fill="#7AA6FF"/>
+      <text x="346" y="288" class="mono" font-size="10" fill="#ECEFF4">896 MB WS</text>
 
-      <rect x="518" y="130" width="340" height="84" rx="8" fill="#171A21" stroke="#262B35"/>
-      <text x="536" y="156" class="sans" font-size="12" font-weight="600" fill="#ECEFF4">Distraction-Free Reader Mode</text>
-      <text x="536" y="176" class="sans" font-size="10.8" fill="#939BA8">Clean typography · Script-isolated WebView</text>
-      <rect x="536" y="188" width="66" height="14" rx="3" fill="#232730"/>
-      <rect x="610" y="188" width="84" height="14" rx="3" fill="#232730"/>
+      <!-- Bottom status pills -->
+      <rect x="110" y="332" width="164" height="92" rx="8" fill="#151820" stroke="#242934"/>
+      <text x="124" y="356" class="mono" font-size="10" fill="#5EC29A">UNLOADED TABS</text>
+      <text x="124" y="384" class="mono" font-size="22" font-weight="700" fill="#ECEFF4">0 MB</text>
+      <text x="124" y="406" class="sans" font-size="10.5" fill="#636A78">Zero engine spawn</text>
 
-      <rect x="518" y="232" width="340" height="128" rx="8" fill="#161920" stroke="#262B35"/>
-      <text x="536" y="258" class="sans" font-size="12" font-weight="600" fill="#ECEFF4">Per-Tab Lifecycle State</text>
-      <rect x="536" y="274" width="302" height="20" rx="4" fill="#1D2027"/>
-      <circle cx="550" cy="284" r="3.5" fill="#5B8AF0"/>
-      <text x="562" y="287.5" class="mono" font-size="10" fill="#ECEFF4">Active Tab · Normal Priority</text>
-      <rect x="536" y="300" width="302" height="20" rx="4" fill="#1A1D24"/>
-      <circle cx="550" cy="310" r="3.5" fill="#E5A96D"/>
-      <text x="562" y="313.5" class="mono" font-size="10" fill="#939BA8">Background · Low Memory + EcoQoS</text>
-      <rect x="536" y="326" width="302" height="20" rx="4" fill="#171920"/>
-      <circle cx="550" cy="336" r="3.5" fill="#5EC29A"/>
-      <text x="562" y="339.5" class="mono" font-size="10" fill="#636A78">Unloaded · 0 Browser Engine RAM</text>
+      <rect x="286" y="332" width="164" height="92" rx="8" fill="#151820" stroke="#242934"/>
+      <text x="300" y="356" class="mono" font-size="10" fill="#7AA6FF">TAB SWITCHING</text>
+      <text x="300" y="384" class="mono" font-size="22" font-weight="700" fill="#ECEFF4">9.48 ms</text>
+      <text x="300" y="406" class="sans" font-size="10.5" fill="#636A78">Instant native swap</text>
+
+      <!-- Split Divider -->
+      <rect x="485" y="68" width="4" height="392" fill="#232833"/>
+
+      <!-- Right Split Pane -->
+      <rect x="489" y="68" width="407" height="392" fill="#121419"/>
+      <text x="518" y="106" class="mono" font-size="10.5" fill="#939BA8">SECONDARY PANE · SPLIT VIEW (Ctrl+\)</text>
+
+      <rect x="518" y="124" width="342" height="106" rx="9" fill="#161920" stroke="#262B35"/>
+      <text x="536" y="150" class="sans" font-size="13" font-weight="600" fill="#ECEFF4">Reader Mode · Script-Free</text>
+      <text x="536" y="172" class="sans" font-size="11" fill="#939BA8">Extracts clean article prose into an isolated</text>
+      <text x="536" y="190" class="sans" font-size="11" fill="#939BA8">WebView with JavaScript disabled (Ctrl+Alt+R).</text>
+      <rect x="536" y="202" width="90" height="16" rx="4" fill="#232730"/>
+      <rect x="634" y="202" width="110" height="16" rx="4" fill="#232730"/>
+
+      <rect x="518" y="246" width="342" height="178" rx="9" fill="#161920" stroke="#262B35"/>
+      <text x="536" y="272" class="sans" font-size="13" font-weight="600" fill="#ECEFF4">Automatic RAM Guardrails</text>
+
+      <rect x="536" y="288" width="306" height="28" rx="5" fill="#1B1F27"/>
+      <circle cx="550" cy="302" r="3.8" fill="#5B8AF0"/>
+      <text x="564" y="306" class="mono" font-size="10.5" fill="#ECEFF4">Visible Tab · Normal Priority</text>
+
+      <rect x="536" y="324" width="306" height="28" rx="5" fill="#181B22"/>
+      <circle cx="550" cy="338" r="3.8" fill="#E5A96D"/>
+      <text x="564" y="342" class="mono" font-size="10.5" fill="#939BA8">Hidden / Minimized · Low Memory Mode</text>
+
+      <rect x="536" y="360" width="306" height="28" rx="5" fill="#15181E"/>
+      <circle cx="550" cy="374" r="3.8" fill="#5EC29A"/>
+      <text x="564" y="378" class="mono" font-size="10.5" fill="#636A78">Idle Tab · Suspended + EcoQoS Throttle</text>
+
+      <text x="536" y="410" class="mono" font-size="9.5" fill="#5EC29A">Closed tabs reclaim Working Set immediately</text>
     </g>
 
-    <!-- Animated Command Palette Floating Preview -->
-    <g class="paletteCard" filter="url(#dropShadow)">
-      <rect x="330" y="96" width="320" height="132" rx="10" fill="#181B20" stroke="#363D4D" stroke-width="1.2"/>
-      <rect x="342" y="106" width="296" height="28" rx="6" fill="#12151A" stroke="#5B8AF0" stroke-width="1"/>
-      <text x="354" y="124" class="mono" font-size="11" fill="#ECEFF4">&gt; switch to work space</text>
-      <rect x="596" y="112" width="32" height="16" rx="4" fill="#232730"/>
-      <text x="603" y="123" class="mono" font-size="9" fill="#939BA8">Esc</text>
-
-      <rect x="342" y="142" width="296" height="26" rx="5" fill="#1F2C44"/>
-      <text x="354" y="159" class="sans" font-size="11" font-weight="600" fill="#ECEFF4">Work Space · 4 Tabs</text>
-      <text x="582" y="158.5" class="mono" font-size="9.5" fill="#7AA6FF">Switch</text>
-
-      <rect x="342" y="172" width="296" height="24" rx="5" fill="transparent"/>
-      <text x="354" y="188" class="sans" font-size="11" fill="#939BA8">Toggle Split View</text>
-      <text x="590" y="188" class="mono" font-size="9.5" fill="#636A78">Ctrl+\</text>
-
-      <rect x="342" y="198" width="296" height="24" rx="5" fill="transparent"/>
-      <text x="354" y="214" class="sans" font-size="11" fill="#939BA8">Reader Mode</text>
-      <text x="572" y="214" class="mono" font-size="9.5" fill="#636A78">Ctrl+Alt+R</text>
+    <!-- Animated Command Palette Preview -->
+    <g class="cmdCard" filter="url(#shadowHero)">
+      <rect x="336" y="94" width="322" height="132" rx="10" fill="#181B22" stroke="#363D4D" stroke-width="1.2"/>
+      <rect x="348" y="104" width="298" height="28" rx="6" fill="#111317" stroke="#5B8AF0"/>
+      <text x="360" y="122" class="mono" font-size="11" fill="#ECEFF4">&gt; suspend background tabs</text>
+      <rect x="348" y="140" width="298" height="26" rx="5" fill="#1F2C44"/>
+      <text x="360" y="157" class="sans" font-size="11" font-weight="600" fill="#ECEFF4">Work Space · Jump to Tab</text>
+      <text x="598" y="157" class="mono" font-size="9.5" fill="#7AA6FF">Switch</text>
+      <text x="360" y="185" class="sans" font-size="11" fill="#939BA8">Toggle Split View</text>
+      <text x="596" y="185" class="mono" font-size="9.5" fill="#636A78">Ctrl+\</text>
+      <text x="360" y="210" class="sans" font-size="11" fill="#939BA8">Memory &amp; EcoQoS Inspector</text>
+      <text x="582" y="210" class="mono" font-size="9.5" fill="#5EC29A">Live</text>
     </g>
 
-    <!-- Animated Floating Hover-Overlay Vertical Sidebar -->
-    <g class="hoverOverlayGroup" filter="url(#dropShadow)">
-      <!-- Shift left -158 so collapsed rail sits cleanly at x=24..78 and expands to x=24..236 cleanly -->
-      <g transform="translate(-158, 0)">
-        <rect x="24" y="66" width="212" height="374" fill="#15171B"/>
-        <line x1="236" y1="66" x2="236" y2="440" stroke="#262B35" stroke-width="1"/>
+    <!-- Animated Hover-Overlay Vertical Sidebar -->
+    <g class="railSlide" filter="url(#shadowHero)">
+      <g transform="translate(-162, 0)">
+        <rect x="24" y="68" width="216" height="392" fill="#15171B"/>
+        <line x1="240" y1="68" x2="240" y2="460" stroke="#262B35" stroke-width="1"/>
 
         <!-- Space header -->
-        <rect x="34" y="78" width="144" height="26" rx="6" fill="#1D2027" class="hoverOverlayText"/>
-        <circle cx="48" cy="91" r="4" fill="#5B8AF0" class="hoverOverlayText"/>
-        <text x="60" y="95" class="sans hoverOverlayText" font-size="11.5" font-weight="600" fill="#ECEFF4">Personal Space</text>
+        <rect x="34" y="80" width="144" height="26" rx="6" fill="#1D2027" class="railText"/>
+        <circle cx="48" cy="93" r="4" fill="#5B8AF0" class="railText"/>
+        <text x="60" y="97" class="sans railText" font-size="11.5" font-weight="600" fill="#ECEFF4">Work Space</text>
 
-        <!-- Compact icon rail pinned to right edge (x=182..236) so icons remain visible even when collapsed! -->
-        <g transform="translate(182, 0)">
-          <!-- Collapsed Space Badge -->
-          <rect x="13" y="78" width="28" height="26" rx="6" fill="#1F2C44"/>
-          <circle cx="27" cy="91" r="4.5" fill="#5B8AF0"/>
+        <!-- Compact rail icons -->
+        <g transform="translate(186, 0)">
+          <rect x="13" y="80" width="28" height="26" rx="6" fill="#1F2C44"/>
+          <circle cx="27" cy="93" r="4.5" fill="#5B8AF0"/>
         </g>
 
-        <!-- Tab 1 (Active) -->
-        <rect x="32" y="116" width="196" height="34" rx="7" fill="#1D2027" stroke="#2B303C"/>
-        <rect x="34" y="124" width="3" height="18" rx="1.5" fill="#5B8AF0"/>
-        <circle cx="209" cy="133" r="8" fill="#232730"/>
-        <circle cx="209" cy="133" r="4" fill="#5B8AF0"/>
-        <text x="46" y="137" class="sans hoverOverlayText" font-size="11.5" font-weight="500" fill="#ECEFF4">Panav/mew · Releases</text>
+        <!-- Tabs -->
+        <rect x="32" y="118" width="200" height="34" rx="7" fill="#1D2027" stroke="#2B303C"/>
+        <rect x="34" y="126" width="3" height="18" rx="1.5" fill="#5B8AF0"/>
+        <circle cx="213" cy="135" r="8" fill="#232730"/>
+        <circle cx="213" cy="135" r="4" fill="#5B8AF0"/>
+        <text x="46" y="139" class="sans railText" font-size="11.5" font-weight="500" fill="#ECEFF4">Mew · Native Browser</text>
 
-        <!-- Tab 2 -->
-        <rect x="32" y="156" width="196" height="34" rx="7" fill="#171A20"/>
-        <circle cx="209" cy="173" r="8" fill="#232730"/>
-        <circle cx="209" cy="173" r="3.5" fill="#939BA8"/>
-        <text x="46" y="177" class="sans hoverOverlayText" font-size="11.5" fill="#939BA8">API Architecture Notes</text>
+        <rect x="32" y="158" width="200" height="34" rx="7" fill="#171A20"/>
+        <circle cx="213" cy="175" r="8" fill="#232730"/>
+        <circle cx="213" cy="175" r="3.5" fill="#939BA8"/>
+        <text x="46" y="179" class="sans railText" font-size="11.5" fill="#939BA8">MDN Web Docs</text>
 
-        <!-- Tab 3 (Suspended EcoQoS) -->
-        <rect x="32" y="196" width="196" height="34" rx="7" fill="#15171B"/>
-        <circle cx="209" cy="213" r="8" fill="#1E222A"/>
-        <circle cx="209" cy="213" r="3.5" fill="#5EC29A" opacity="0.7"/>
-        <text x="46" y="217" class="sans hoverOverlayText" font-size="11.5" fill="#636A78">Docs · Suspended (Low RAM)</text>
+        <rect x="32" y="198" width="200" height="34" rx="7" fill="#15171B"/>
+        <circle cx="213" cy="215" r="8" fill="#1E222A"/>
+        <circle cx="213" cy="215" r="3.5" fill="#E5A96D"/>
+        <text x="46" y="219" class="sans railText" font-size="11.5" fill="#636A78">Docs · Low Memory</text>
 
-        <!-- Tab 4 (Unloaded) -->
-        <rect x="32" y="236" width="196" height="34" rx="7" fill="#15171B"/>
-        <circle cx="209" cy="253" r="8" fill="#1B1E25"/>
-        <circle cx="209" cy="253" r="3" fill="#636A78" opacity="0.5"/>
-        <text x="46" y="257" class="sans hoverOverlayText" font-size="11.5" fill="#636A78">Design Spec · 0 MB Lazy</text>
+        <rect x="32" y="238" width="200" height="34" rx="7" fill="#15171B"/>
+        <circle cx="213" cy="255" r="8" fill="#1B1E25"/>
+        <circle cx="213" cy="255" r="3.2" fill="#5EC29A" opacity="0.65"/>
+        <text x="46" y="259" class="sans railText" font-size="11.5" fill="#636A78">Spec · 0 MB Unloaded</text>
 
-        <!-- Bottom subtle hint -->
-        <line x1="34" y1="398" x2="226" y2="398" stroke="#262B35" stroke-width="1"/>
-        <text x="40" y="421" class="mono hoverOverlayText" font-size="9.5" fill="#636A78">Hover-Overlay · Zero Reflow</text>
+        <line x1="34" y1="418" x2="230" y2="418" stroke="#262B35"/>
+        <text x="40" y="440" class="mono railText" font-size="9.5" fill="#5EC29A">Hover-Overlay · 0px Reflow</text>
       </g>
     </g>
   </g>
 
-  <!-- Crisp outer window border -->
-  <rect x="24" y="20" width="872" height="420" rx="14" stroke="#2D3340" stroke-width="1.2"/>
+  <rect x="24" y="20" width="872" height="440" rx="14" stroke="#2D3340" stroke-width="1.2"/>
 </svg>
