@@ -74,7 +74,10 @@ public sealed partial class MainWindow : Window
     private readonly Debouncer _placementDebouncer = new(TimeSpan.FromMilliseconds(600));
     private readonly WindowPlacementHelper _placementHelper;
 
+    private readonly OverscrollGestureTracker _startPageGestureTracker = new();
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _gesturePillTimer;
     private WebView2? _readerWebView;
+    private SettingsWindow? _settingsWindow;
     private ExtractedArticle? _currentReaderArticle;
     private WeakReference<Control>? _preOverlayFocus;
     private string? _lastBlockedPopupUri;
@@ -180,7 +183,26 @@ public sealed partial class MainWindow : Window
         WireViewModelAndTabEvents();
 
         ApplyTheme(_settings.Theme);
-        TitleBarGrid.SizeChanged += (_, _) => UpdateTitleBarPassthroughRegions();
+        TitleBarGrid.SizeChanged += (_, _) =>
+        {
+            UpdateTitleBarPassthroughRegions();
+            if (ViewModel.IsSuggestionsOpen) PositionSuggestionsOverlay();
+        };
+        ContentOverlayGrid.SizeChanged += (_, _) =>
+        {
+            if (ViewModel.IsSuggestionsOpen) PositionSuggestionsOverlay();
+        };
+        ViewModel.Sidebar.PropertyChanged += (_, sArgs) =>
+        {
+            if (sArgs.PropertyName is nameof(SidebarViewModel.IsExpanded) or nameof(SidebarViewModel.SidebarWidth) or nameof(SidebarViewModel.SidebarLayoutWidth))
+            {
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    if (ViewModel.IsSuggestionsOpen) PositionSuggestionsOverlay();
+                });
+            }
+        };
+        RootGrid.AddHandler(UIElement.PreviewKeyDownEvent, new KeyEventHandler(RootGrid_PreviewKeyDown), false);
         RootGrid.Loaded += (_, _) =>
         {
             if (!_dpiHooked && Content?.XamlRoot is { } root)
@@ -282,6 +304,10 @@ public sealed partial class MainWindow : Window
 
     internal VerticalSidebarView SidebarControlForVerification => SidebarView;
     internal TextBox AddressBoxForVerification => AddressBox;
+    internal Border AddressBarBorderForVerification => AddressBarBorder;
+    internal Border SuggestionsOverlayForVerification => SuggestionsOverlay;
+    internal Grid ContentOverlayGridForVerification => ContentOverlayGrid;
+    internal bool HasInteractiveOpenPopupForVerification() => HasInteractiveOpenPopup();
     internal Button[] ToolbarButtonsForVerification => [HomeButton, SidebarToggleBtn, BookmarksToolbarBtn, HistoryToolbarBtn, DownloadsToolbarBtn, SplitToggleBtn];
     internal bool IsToolbarButtonVisibleForVerification(string name) => name switch
     {
@@ -393,32 +419,7 @@ public sealed partial class MainWindow : Window
 
     public void ApplyTheme(AppThemeMode mode)
     {
-        var elementTheme = mode switch
-        {
-            AppThemeMode.Light => ElementTheme.Light,
-            AppThemeMode.Dark => ElementTheme.Dark,
-            _ => ElementTheme.Default
-        };
-
-        RootGrid.RequestedTheme = elementTheme;
-        bool effectiveLight = elementTheme == ElementTheme.Light ||
-                              (elementTheme == ElementTheme.Default && Application.Current.RequestedTheme == ApplicationTheme.Light);
-
-        if (AppWindow is { TitleBar: { } titleBar })
-        {
-            titleBar.ButtonBackgroundColor = Colors.Transparent;
-            titleBar.ButtonInactiveBackgroundColor = Colors.Transparent;
-            titleBar.ButtonForegroundColor = effectiveLight
-                ? ColorHelper.FromArgb(255, 35, 38, 46)
-                : ColorHelper.FromArgb(255, 220, 224, 232);
-            titleBar.ButtonHoverBackgroundColor = effectiveLight
-                ? ColorHelper.FromArgb(255, 226, 230, 238)
-                : ColorHelper.FromArgb(255, 35, 39, 48);
-            titleBar.ButtonHoverForegroundColor = effectiveLight ? Colors.Black : Colors.White;
-            titleBar.ButtonPressedBackgroundColor = effectiveLight
-                ? ColorHelper.FromArgb(255, 210, 215, 226)
-                : ColorHelper.FromArgb(255, 42, 47, 58);
-        }
+        var (_, effectiveLight, _) = ThemePaletteManager.ApplyTheme(mode, RootGrid, AppWindow);
 
         foreach (var host in _tabHosts.Values)
         {
@@ -436,26 +437,81 @@ public sealed partial class MainWindow : Window
     private void WireViewModelAndTabEvents()
     {
         ViewModel.NavigateTabRequested += NavigateTabAsync;
+        ViewModel.ResetTabToStartPageRequested += id =>
+        {
+            DisposeTabHost(id);
+            ApplySplitLayout();
+        };
         ViewModel.BackRequested += id => { if (_tabHosts.TryGetValue(id, out var h)) h.GoBack(); };
         ViewModel.ForwardRequested += id => { if (_tabHosts.TryGetValue(id, out var h)) h.GoForward(); };
         ViewModel.ReloadRequested += async id =>
         {
+            var tab = ViewModel.TabManager.Tabs.FirstOrDefault(t => t.Id == id);
+            if (tab is { IsBlankStartPage: true } ||
+                (tab is not null && string.Equals(tab.Url, "about:blank", StringComparison.OrdinalIgnoreCase)))
+            {
+                if (tab is not null && string.Equals(tab.Url, "about:blank", StringComparison.OrdinalIgnoreCase))
+                {
+                    tab.Url = string.Empty;
+                    tab.Title = "New Tab";
+                }
+                DisposeTabHost(id);
+                ViewModel.ShowStartPage();
+                ApplySplitLayout();
+                return;
+            }
             if (_tabHosts.TryGetValue(id, out var h))
             {
-                h.Reload();
+                if (tab is not null && !string.IsNullOrWhiteSpace(tab.Url) &&
+                    (h.Core is null ||
+                     string.IsNullOrWhiteSpace(h.CurrentUrl) ||
+                     string.Equals(h.CurrentUrl, "about:blank", StringComparison.OrdinalIgnoreCase) ||
+                     !string.Equals(h.CurrentUrl.TrimEnd('/'), tab.Url.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)))
+                {
+                    await NavigateTabAsync(tab.Id, tab.Url);
+                }
+                else
+                {
+                    h.Reload();
+                }
             }
-            else if (ViewModel.TabManager.Tabs.FirstOrDefault(t => t.Id == id) is { IsBlankStartPage: false } tab)
+            else if (tab is { IsBlankStartPage: false })
             {
                 await NavigateTabAsync(tab.Id, tab.Url);
             }
         };
         ViewModel.HardReloadRequested += async id =>
         {
+            var tab = ViewModel.TabManager.Tabs.FirstOrDefault(t => t.Id == id);
+            if (tab is { IsBlankStartPage: true } ||
+                (tab is not null && string.Equals(tab.Url, "about:blank", StringComparison.OrdinalIgnoreCase)))
+            {
+                if (tab is not null && string.Equals(tab.Url, "about:blank", StringComparison.OrdinalIgnoreCase))
+                {
+                    tab.Url = string.Empty;
+                    tab.Title = "New Tab";
+                }
+                DisposeTabHost(id);
+                ViewModel.ShowStartPage();
+                ApplySplitLayout();
+                return;
+            }
             if (_tabHosts.TryGetValue(id, out var h))
             {
-                await h.HardReloadAsync();
+                if (tab is not null && !string.IsNullOrWhiteSpace(tab.Url) &&
+                    (h.Core is null ||
+                     string.IsNullOrWhiteSpace(h.CurrentUrl) ||
+                     string.Equals(h.CurrentUrl, "about:blank", StringComparison.OrdinalIgnoreCase) ||
+                     !string.Equals(h.CurrentUrl.TrimEnd('/'), tab.Url.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)))
+                {
+                    await NavigateTabAsync(tab.Id, tab.Url);
+                }
+                else
+                {
+                    await h.HardReloadAsync();
+                }
             }
-            else if (ViewModel.TabManager.Tabs.FirstOrDefault(t => t.Id == id) is { IsBlankStartPage: false } tab)
+            else if (tab is { IsBlankStartPage: false })
             {
                 await NavigateTabAsync(tab.Id, tab.Url);
             }
@@ -649,6 +705,10 @@ public sealed partial class MainWindow : Window
                 break;
 
             case nameof(MainWindowViewModel.IsSuggestionsOpen):
+                if (ViewModel.IsSuggestionsOpen)
+                {
+                    PositionSuggestionsOverlay();
+                }
                 UpdateAnimatedOverlay(SuggestionsOverlay, ViewModel.IsSuggestionsOpen, slideOffsetY: -6, MotionSystem.HoverDurationMs);
                 break;
 
@@ -681,25 +741,44 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetKeyState")]
+    private static extern short NativeGetKeyState(int nVirtKey);
+
     private static ShortcutModifiers GetCurrentModifiers()
     {
         var mods = ShortcutModifiers.None;
-        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        if ((NativeGetKeyState(0x11 /* VK_CONTROL */) & 0x8000) != 0 ||
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
         {
             mods |= ShortcutModifiers.Control;
         }
-        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        if ((NativeGetKeyState(0x10 /* VK_SHIFT */) & 0x8000) != 0 ||
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
         {
             mods |= ShortcutModifiers.Shift;
         }
-        if (InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        if ((NativeGetKeyState(0x12 /* VK_MENU */) & 0x8000) != 0 ||
+            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
+                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
         {
             mods |= ShortcutModifiers.Alt;
         }
         return mods;
+    }
+
+    private bool HasInteractiveOpenPopup()
+    {
+        if (Content?.XamlRoot is not { } root) return false;
+        foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(root))
+        {
+            if (popup.IsOpen && popup.Child is not ToolTip)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private ShortcutFocusContext GetCurrentShortcutFocusContext()
@@ -709,13 +788,13 @@ public sealed partial class MainWindow : Window
             return ShortcutFocusContext.ModalDialogOpen;
         }
 
+        if (HasInteractiveOpenPopup())
+        {
+            return ShortcutFocusContext.PopupMenuOpen;
+        }
+
         if (Content?.XamlRoot is { } root)
         {
-            if (VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0)
-            {
-                return ShortcutFocusContext.PopupMenuOpen;
-            }
-
             var focused = FocusManager.GetFocusedElement(root);
             if (ReferenceEquals(focused, FindTextBox))
             {
@@ -905,6 +984,7 @@ public sealed partial class MainWindow : Window
 
     private void RootGrid_PreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (e.Handled) return;
         if (e.Key is VirtualKey.Control or VirtualKey.LeftControl or VirtualKey.RightControl or
             VirtualKey.Shift or VirtualKey.LeftShift or VirtualKey.RightShift or
             VirtualKey.Menu or VirtualKey.LeftMenu or VirtualKey.RightMenu or
@@ -913,8 +993,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (_activeModalDialogCount > 0 ||
-            (Content?.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root).Count > 0))
+        if (_activeModalDialogCount > 0 || HasInteractiveOpenPopup())
         {
             return;
         }
@@ -1255,7 +1334,8 @@ public sealed partial class MainWindow : Window
             profileName,
             () => _settings.CommandPaletteShortcut,
             () => _settings.CustomShortcuts,
-            ShouldInterceptEscapeInWebView);
+            ShouldInterceptEscapeInWebView,
+            () => _settings.TouchpadGesturesEnabled);
 
         host.StateChanged += h => DispatcherQueue.TryEnqueue(() => OnTabHostStateChanged(h));
         host.FaviconUpdated += (h, img, uri) => DispatcherQueue.TryEnqueue(() =>
@@ -1303,19 +1383,29 @@ public sealed partial class MainWindow : Window
         {
             ViewModel.FindStatusText = total == 0 ? "0 / 0" : $"{activeIdx + 1} / {total}";
         });
-        host.ShellShortcutPressed += (_, k, mods) => DispatcherQueue.TryEnqueue(() =>
+        host.ShellShortcutPressed += (senderHost, k, mods) => DispatcherQueue.TryEnqueue(() =>
         {
+            if (_activeModalDialogCount > 0 || HasInteractiveOpenPopup())
+            {
+                return;
+            }
             if (k == VirtualKey.Escape)
             {
                 HandleEscapeKey();
                 return;
             }
-            var context = GetCurrentShortcutFocusContext();
+            var context = senderHost.IsEditableFocused
+                ? ShortcutFocusContext.WebPageEditable
+                : ShortcutFocusContext.WebPage;
             var cmd = ShortcutRegistry.Resolve((int)k, mods, context, _settings.CommandPaletteShortcut, _settings.CustomShortcuts);
             if (cmd != BrowserShortcutCommand.None)
             {
                 ExecuteShortcutCommand(cmd);
             }
+        });
+        host.GestureTriggered += (senderHost, cmd) => DispatcherQueue.TryEnqueue(() =>
+        {
+            HandleGestureTriggered(senderHost.TabId, cmd);
         });
         host.ProcessCrashed += (_, kind) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -2123,6 +2213,7 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
+        _gesturePillTimer?.Stop();
         _placementDebouncer.Dispose();
         SaveCurrentWindowPlacement();
         _placementHelper.Dispose();
@@ -2150,6 +2241,12 @@ public sealed partial class MainWindow : Window
             try { popup.Close(); } catch { }
         }
         _childPopups.Clear();
+
+        if (_settingsWindow is { } settingsWin)
+        {
+            _settingsWindow = null;
+            try { settingsWin.Close(); } catch { }
+        }
 
         if (_sessionContext.IsPrivateWindow)
         {
@@ -2415,6 +2512,7 @@ public sealed partial class MainWindow : Window
     {
         if (_isClosed) return;
         ApplyTheme(_settings.Theme);
+        _settingsWindow?.ApplyTheme(_settings.Theme);
         MotionSystem.ForceReducedMotion = _settings.ReducedAnimationsOverride;
         ViewModel.TabManager.OpenNewTabsAtEnd = _settings.OpenNewTabsAtEnd;
         ViewModel.RefreshToolbarPreferences();
@@ -2506,10 +2604,17 @@ public sealed partial class MainWindow : Window
         return createdHost.Core?.Profile;
     }
 
-    private async Task ShowSettingsDialogAsync(string initialSection = "general")
-    {
-        var dialog = new SettingsDialog(
+    internal SettingsWindow CreateSettingsWindowForVerification(string initialSection = "general")
+        => new(
             _settings,
+            _settingsStore,
+            () =>
+            {
+                if (_sessionContext.Coordinator?.BroadcastSettingsChanged is { } broadcast)
+                    broadcast();
+                else
+                    ApplyExternalSettingsUpdate();
+            },
             _sessionContext.Coordinator?.BackupDatabaseBeforeUpdate,
             _sessionContext.Coordinator?.RequestGracefulShutdownForUpdate,
             null,
@@ -2517,18 +2622,29 @@ public sealed partial class MainWindow : Window
             () => { _ = ShowPrivacyDialogAsync(focusClearData: false); },
             initialSection,
             _sessionContext.IsPrivateWindow);
-        if (await ShowModalDialogAsync(dialog) == ContentDialogResult.Primary)
+
+    private Task ShowSettingsDialogAsync(string initialSection = "general")
+    {
+        if (_isClosed) return Task.CompletedTask;
+
+        if (_settingsWindow is not null)
         {
-            await _settingsStore.SaveAsync(_settings);
-            if (_sessionContext.Coordinator?.BroadcastSettingsChanged is { } broadcast)
-            {
-                broadcast();
-            }
-            else
-            {
-                ApplyExternalSettingsUpdate();
-            }
+            _settingsWindow.SelectSection(initialSection, animate: true);
+            _settingsWindow.Activate();
+            return Task.CompletedTask;
         }
+
+        var win = CreateSettingsWindowForVerification(initialSection);
+        _settingsWindow = win;
+        win.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_settingsWindow, win))
+            {
+                _settingsWindow = null;
+            }
+        };
+        win.Activate();
+        return Task.CompletedTask;
     }
 
     private async Task PromptExternalUriAsync(string externalUri)
@@ -2590,6 +2706,123 @@ public sealed partial class MainWindow : Window
             (int)Math.Floor(bounds.Y * scale),
             (int)Math.Ceiling(bounds.Width * scale),
             (int)Math.Ceiling(bounds.Height * scale)));
+    }
+
+    private void PositionSuggestionsOverlay()
+    {
+        if (AddressBarBorder is null || ContentOverlayGrid is null || SuggestionsOverlay is null) return;
+        if (AddressBarBorder.ActualWidth <= 0 || ContentOverlayGrid.ActualWidth <= 0) return;
+        try
+        {
+            var pt = AddressBarBorder.TransformToVisual(ContentOverlayGrid).TransformPoint(new Point(0, 0));
+            double availableW = Math.Max(260, ContentOverlayGrid.ActualWidth - 16);
+            double desiredW = Math.Clamp(AddressBarBorder.ActualWidth, 260, availableW);
+            double left = Math.Clamp(pt.X, 8, Math.Max(8, ContentOverlayGrid.ActualWidth - desiredW - 8));
+            SuggestionsOverlay.Width = desiredW;
+            SuggestionsOverlay.Margin = new Thickness(left, 4, 8, 0);
+        }
+        catch
+        {
+        }
+    }
+
+    private void StartPageOverlay_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (e.OriginalSource is FrameworkElement fe && ReferenceEquals(fe, StartPageOverlay))
+        {
+            StartSearchBox.Focus(FocusState.Programmatic);
+        }
+    }
+
+    private void RootGrid_PointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_settings.TouchpadGesturesEnabled) return;
+        var props = e.GetCurrentPoint(RootGrid).Properties;
+        if (props.IsXButton1Pressed)
+        {
+            if (ViewModel.CanGoBack)
+            {
+                e.Handled = true;
+                HandleGestureTriggered(ViewModel.FocusedTargetTab?.Id ?? Guid.Empty, BrowserShortcutCommand.GoBack);
+            }
+        }
+        else if (props.IsXButton2Pressed)
+        {
+            if (ViewModel.CanGoForward)
+            {
+                e.Handled = true;
+                HandleGestureTriggered(ViewModel.FocusedTargetTab?.Id ?? Guid.Empty, BrowserShortcutCommand.GoForward);
+            }
+        }
+    }
+
+    private void StartPageOverlay_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_settings.TouchpadGesturesEnabled || !ViewModel.IsStartPageVisible) return;
+        var props = e.GetCurrentPoint(StartPageOverlay).Properties;
+        double dx = props.IsHorizontalMouseWheel ? props.MouseWheelDelta : 0;
+        double dy = props.IsHorizontalMouseWheel ? 0 : -props.MouseWheelDelta;
+        var step = _startPageGestureTracker.EvaluateWheelStep(
+            dx,
+            dy,
+            atTop: true,
+            atLeft: true,
+            atRight: true,
+            Environment.TickCount64,
+            canGoBack: ViewModel.CanGoBack,
+            canGoForward: ViewModel.CanGoForward);
+
+        if (step.TriggeredCommand != BrowserShortcutCommand.None)
+        {
+            HandleGestureTriggered(ViewModel.FocusedTargetTab?.Id ?? Guid.Empty, step.TriggeredCommand);
+        }
+    }
+
+    private void HandleGestureTriggered(Guid tabId, BrowserShortcutCommand cmd)
+    {
+        if (_isClosed) return;
+        var activeId = ViewModel.FocusedTargetTab?.Id;
+        if (activeId is null || (tabId != Guid.Empty && tabId != activeId.Value)) return;
+
+        switch (cmd)
+        {
+            case BrowserShortcutCommand.GoBack when ViewModel.CanGoBack:
+                ShowGestureFeedbackPill("\uE72B", "Back");
+                ViewModel.GoBackCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.GoForward when ViewModel.CanGoForward:
+                ShowGestureFeedbackPill("\uE72A", "Forward");
+                ViewModel.GoForwardCommand.Execute(null);
+                break;
+            case BrowserShortcutCommand.Reload:
+                ShowGestureFeedbackPill("\uE72C", ViewModel.FocusedTargetTab?.IsBlankStartPage == true ? "Start Page refreshed" : "Reloading...");
+                ViewModel.ReloadOrStopCommand.Execute(null);
+                break;
+        }
+    }
+
+    private void ShowGestureFeedbackPill(string glyph, string label)
+    {
+        if (GestureFeedbackPill is null || GestureFeedbackIcon is null || GestureFeedbackText is null) return;
+        GestureFeedbackIcon.Glyph = glyph;
+        GestureFeedbackText.Text = label;
+        MotionSystem.AnimateFadeSlideIn(GestureFeedbackPill, fromOffsetY: -10, durationMs: MotionSystem.HoverDurationMs);
+
+        if (_gesturePillTimer is null)
+        {
+            _gesturePillTimer = DispatcherQueue.CreateTimer();
+            _gesturePillTimer.IsRepeating = false;
+            _gesturePillTimer.Tick += (_, _) =>
+            {
+                if (!_isClosed)
+                {
+                    MotionSystem.AnimateFadeOutAndCollapse(GestureFeedbackPill, MotionSystem.HoverDurationMs);
+                }
+            };
+        }
+        _gesturePillTimer.Stop();
+        _gesturePillTimer.Interval = TimeSpan.FromMilliseconds(750);
+        _gesturePillTimer.Start();
     }
 
     private void DismissSuggestionsAndRestoreAddress()

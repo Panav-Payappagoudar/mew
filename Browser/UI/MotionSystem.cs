@@ -19,6 +19,7 @@ public static class MotionSystem
 
     private static readonly UISettings UiSettings = new();
     private static readonly ConditionalWeakTable<UIElement, Storyboard> ActiveStoryboards = new();
+    private static readonly ConditionalWeakTable<FrameworkElement, Storyboard> ActiveWidthStoryboards = new();
 
     public static bool ForceReducedMotion { get; set; }
 
@@ -180,5 +181,44 @@ public static class MotionSystem
             ActiveStoryboards.Remove(element);
             existing.Stop();
         }
+    }
+
+    public static void AnimateWidth(FrameworkElement element, double targetWidth, int durationMs = PanelDurationMs)
+    {
+        if (ActiveWidthStoryboards.TryGetValue(element, out var existing))
+        {
+            ActiveWidthStoryboards.Remove(element);
+            existing.Stop();
+        }
+
+        if (!AnimationsEnabled || durationMs <= 0 || double.IsNaN(element.Width) || Math.Abs(element.Width - targetWidth) < 0.5)
+        {
+            element.Width = targetWidth;
+            return;
+        }
+
+        var sb = new Storyboard();
+        var anim = new DoubleAnimation
+        {
+            From = element.Width,
+            To = targetWidth,
+            Duration = TimeSpan.FromMilliseconds(durationMs),
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
+            EnableDependentAnimation = true
+        };
+        Storyboard.SetTarget(anim, element);
+        Storyboard.SetTargetProperty(anim, nameof(FrameworkElement.Width));
+        sb.Children.Add(anim);
+
+        ActiveWidthStoryboards.AddOrUpdate(element, sb);
+        sb.Completed += (_, _) =>
+        {
+            if (ActiveWidthStoryboards.TryGetValue(element, out var cur) && ReferenceEquals(cur, sb))
+            {
+                ActiveWidthStoryboards.Remove(element);
+            }
+            element.Width = targetWidth;
+        };
+        sb.Begin();
     }
 }

@@ -8,6 +8,7 @@ using Browser.Core.Navigation;
 using Browser.Downloads;
 using Browser.Privacy;
 using Browser.Services;
+using Browser.UI;
 using Microsoft.Extensions.Logging;
 using Microsoft.UI;
 using Microsoft.UI.Input;
@@ -207,28 +208,8 @@ public sealed partial class PopupBrowserWindow : Window
 
     private void ApplyTheme(AppThemeMode mode)
     {
-        RootGrid.RequestedTheme = mode switch
-        {
-            AppThemeMode.Dark => ElementTheme.Dark,
-            AppThemeMode.Light => ElementTheme.Light,
-            _ => ElementTheme.Default
-        };
-
-        bool isLight = RootGrid.RequestedTheme == ElementTheme.Light ||
-                       (RootGrid.RequestedTheme == ElementTheme.Default &&
-                        Application.Current.RequestedTheme == ApplicationTheme.Light);
-
+        var (_, isLight, _) = ThemePaletteManager.ApplyTheme(mode, RootGrid, AppWindow);
         _host?.SetThemeBackground(isLight);
-
-        if (AppWindow is { } appWin && AppWindowTitleBar.IsCustomizationSupported())
-        {
-            appWin.TitleBar.ButtonForegroundColor = isLight
-                ? Color.FromArgb(255, 24, 24, 28)
-                : Color.FromArgb(255, 232, 234, 237);
-            appWin.TitleBar.ButtonHoverBackgroundColor = isLight
-                ? Color.FromArgb(24, 0, 0, 0)
-                : Color.FromArgb(24, 255, 255, 255);
-        }
     }
 
     private void UpdateFromHost(WebView2TabHost h)

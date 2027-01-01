@@ -1,9 +1,11 @@
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Browser.Core.Tabs;
 using Browser.UI;
 using Browser.ViewModels;
+using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -17,9 +19,19 @@ public sealed partial class VerticalSidebarView : UserControl
     private Guid? _draggedTabId;
     private Func<ContentDialog, Task<ContentDialogResult>>? _modalDialogHost;
     private Microsoft.UI.Dispatching.DispatcherQueueTimer? _collapseTimer;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _hoverPollTimer;
     private bool _isPointerInside;
     private bool _hasFocusWithin;
     private int _openFlyoutCount;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativePoint { public int X; public int Y; }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorPos(out NativePoint lpPoint);
+
+    [DllImport("user32.dll")]
+    private static extern bool ClientToScreen(IntPtr hWnd, ref NativePoint lpPoint);
 
     public SidebarViewModel ViewModel { get; private set; } = null!;
 
@@ -29,21 +41,127 @@ public sealed partial class VerticalSidebarView : UserControl
         _collapseTimer = DispatcherQueue.CreateTimer();
         _collapseTimer.IsRepeating = false;
         _collapseTimer.Tick += (_, _) => TryCollapseIfIdle();
+
+        _hoverPollTimer = DispatcherQueue.CreateTimer();
+        _hoverPollTimer.Interval = TimeSpan.FromMilliseconds(140);
+        _hoverPollTimer.IsRepeating = true;
+        _hoverPollTimer.Tick += (_, _) => PollPointerBoundsOnHover();
+        Unloaded += (_, _) =>
+        {
+            _collapseTimer?.Stop();
+            _hoverPollTimer?.Stop();
+        };
     }
 
     public void Bind(SidebarViewModel viewModel, Func<ContentDialog, Task<ContentDialogResult>>? modalDialogHost = null)
     {
         ViewModel = viewModel;
         _modalDialogHost = modalDialogHost;
+        SidebarRootBorder.Width = ViewModel.SidebarWidth;
+        SidebarRootBorder.Shadow ??= new ThemeShadow();
+        UpdateSidebarElevation();
+        UpdateClipRect();
         ViewModel.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName == nameof(SidebarViewModel.IsExpanded))
+            if (args.PropertyName == nameof(SidebarViewModel.IsExpanded) ||
+                args.PropertyName == nameof(SidebarViewModel.SidebarWidth))
             {
-                UIElement header = ViewModel.IsExpanded ? ExpandedHeaderGrid : CollapsedHeaderStack;
-                MotionSystem.AnimateFadeSlideIn(header, fromOffsetY: 0, durationMs: MotionSystem.HoverDurationMs);
+                bool expanding = ViewModel.IsExpanded;
+                UpdateSidebarElevation();
+                MotionSystem.AnimateWidth(SidebarRootBorder, ViewModel.SidebarWidth, expanding ? 185 : 155);
+                if (args.PropertyName == nameof(SidebarViewModel.IsExpanded))
+                {
+                    UIElement header = expanding ? ExpandedHeaderGrid : CollapsedHeaderStack;
+                    MotionSystem.AnimateFadeSlideIn(header, fromOffsetY: 0, durationMs: expanding ? 160 : 110);
+                    SyncHoverPollState();
+                }
+            }
+            else if (args.PropertyName == nameof(SidebarViewModel.BehaviorMode))
+            {
+                UpdateSidebarElevation();
+                SyncHoverPollState();
             }
         };
         Bindings.Update();
+        SyncHoverPollState();
+    }
+
+    private void UpdateSidebarElevation()
+    {
+        bool floating = ViewModel?.BehaviorMode == Browser.Core.Core.SidebarBehaviorMode.ExpandOnHover && ViewModel.IsExpanded;
+        SidebarRootBorder.Translation = floating
+            ? new System.Numerics.Vector3(0, 0, 16)
+            : System.Numerics.Vector3.Zero;
+    }
+
+    private void SidebarRoot_SizeChanged(object sender, SizeChangedEventArgs e)
+        => UpdateClipRect();
+
+    private void UpdateClipRect()
+    {
+        double w = SidebarClipHost.ActualWidth > 0 ? SidebarClipHost.ActualWidth : SidebarRootBorder.Width;
+        double h = SidebarClipHost.ActualHeight > 0 ? SidebarClipHost.ActualHeight : SidebarRootBorder.ActualHeight;
+        if (w > 0 && h > 0)
+        {
+            SidebarClipRect.Rect = new Windows.Foundation.Rect(0, 0, w, h);
+        }
+    }
+
+    private void SyncHoverPollState()
+    {
+        if (ViewModel?.BehaviorMode == Browser.Core.Core.SidebarBehaviorMode.ExpandOnHover && ViewModel.IsExpanded)
+        {
+            _hoverPollTimer?.Start();
+        }
+        else
+        {
+            _hoverPollTimer?.Stop();
+        }
+    }
+
+    private bool? IsPhysicalPointerInsideSidebar()
+    {
+        try
+        {
+            if (XamlRoot is null || !IsLoaded) return null;
+            var hwnd = Win32Interop.GetWindowFromWindowId(XamlRoot.ContentIslandEnvironment.AppWindowId);
+            if (hwnd == IntPtr.Zero || !GetCursorPos(out var cursor)) return null;
+
+            var topLeft = SidebarRootBorder.TransformToVisual(null).TransformPoint(new Windows.Foundation.Point(0, 0));
+            double scale = XamlRoot.RasterizationScale;
+            var originScreen = new NativePoint { X = 0, Y = 0 };
+            if (!ClientToScreen(hwnd, ref originScreen)) return null;
+
+            double left = originScreen.X + topLeft.X * scale;
+            double top = originScreen.Y + topLeft.Y * scale;
+            double right = left + SidebarRootBorder.ActualWidth * scale;
+            double bottom = top + SidebarRootBorder.ActualHeight * scale;
+            return cursor.X >= left && cursor.X <= right && cursor.Y >= top && cursor.Y <= bottom;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private void PollPointerBoundsOnHover()
+    {
+        if (ViewModel?.BehaviorMode != Browser.Core.Core.SidebarBehaviorMode.ExpandOnHover || !ViewModel.IsExpanded)
+        {
+            _hoverPollTimer?.Stop();
+            return;
+        }
+
+        if (_openFlyoutCount > 0 || _draggedTabId is not null || HasInteractivePopupOpen())
+        {
+            return;
+        }
+
+        if (IsPhysicalPointerInsideSidebar() == false && _isPointerInside)
+        {
+            _isPointerInside = false;
+            ScheduleHoverCollapse();
+        }
     }
 
     private void SidebarRoot_PointerEntered(object sender, PointerRoutedEventArgs e)
@@ -53,17 +171,36 @@ public sealed partial class VerticalSidebarView : UserControl
         ViewModel?.SetHoverExpanded(true);
     }
 
+    private void SidebarRoot_PointerMoved(object sender, PointerRoutedEventArgs e)
+    {
+        if (!_isPointerInside)
+        {
+            _isPointerInside = true;
+            _collapseTimer?.Stop();
+            ViewModel?.SetHoverExpanded(true);
+        }
+    }
+
     private void SidebarRoot_PointerExited(object sender, PointerRoutedEventArgs e)
     {
+        // Confirm pointer truly left the sidebar subtree (ignore transient exit caused by child tooltips/popups)
+        if (IsPhysicalPointerInsideSidebar() == true)
+        {
+            return;
+        }
         _isPointerInside = false;
         ScheduleHoverCollapse();
     }
 
     private void SidebarRoot_GotFocus(object sender, RoutedEventArgs e)
     {
-        _hasFocusWithin = true;
-        _collapseTimer?.Stop();
-        ViewModel?.SetHoverExpanded(true);
+        // Only pin hover-expanded sidebar open for genuine keyboard navigation, not mouse clicks
+        if (e.OriginalSource is Control ctrl && ctrl.FocusState == FocusState.Keyboard)
+        {
+            _hasFocusWithin = true;
+            _collapseTimer?.Stop();
+            ViewModel?.SetHoverExpanded(true);
+        }
     }
 
     private void SidebarRoot_LostFocus(object sender, RoutedEventArgs e)
@@ -76,16 +213,17 @@ public sealed partial class VerticalSidebarView : UserControl
                 ScheduleHoverCollapse();
                 return;
             }
-            var focused = FocusManager.GetFocusedElement(XamlRoot) as DependencyObject;
+            var focused = FocusManager.GetFocusedElement(XamlRoot) as Control;
             bool inside = false;
-            while (focused is not null)
+            DependencyObject? cur = focused;
+            while (cur is not null)
             {
-                if (ReferenceEquals(focused, this))
+                if (ReferenceEquals(cur, this))
                 {
-                    inside = true;
+                    inside = focused?.FocusState == FocusState.Keyboard;
                     break;
                 }
-                focused = VisualTreeHelper.GetParent(focused);
+                cur = VisualTreeHelper.GetParent(cur);
             }
             _hasFocusWithin = inside;
             if (!inside)
@@ -93,6 +231,19 @@ public sealed partial class VerticalSidebarView : UserControl
                 ScheduleHoverCollapse();
             }
         });
+    }
+
+    private bool HasInteractivePopupOpen()
+    {
+        if (XamlRoot is null) return false;
+        foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot))
+        {
+            if (popup.IsOpen && popup.Child is not ToolTip)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void ScheduleHoverCollapse()
@@ -113,8 +264,15 @@ public sealed partial class VerticalSidebarView : UserControl
         {
             return;
         }
-        bool anyPopupOpen = XamlRoot is not null && VisualTreeHelper.GetOpenPopupsForXamlRoot(XamlRoot).Count > 0;
-        if (_isPointerInside || _hasFocusWithin || _openFlyoutCount > 0 || _draggedTabId is not null || anyPopupOpen)
+
+        if (IsPhysicalPointerInsideSidebar() == true)
+        {
+            _isPointerInside = true;
+            return;
+        }
+
+        _isPointerInside = false;
+        if (_hasFocusWithin || _openFlyoutCount > 0 || _draggedTabId is not null || HasInteractivePopupOpen())
         {
             return;
         }
@@ -227,9 +385,11 @@ public sealed partial class VerticalSidebarView : UserControl
 
     private void TabList_ItemClick(object sender, ItemClickEventArgs e)
     {
+        _hasFocusWithin = false;
         if (e.ClickedItem is TabItemViewModel tab)
         {
             ViewModel.SelectTab(tab.Id);
+            ScheduleHoverCollapse();
         }
         else if (e.ClickedItem is SidebarGroupHeaderViewModel group)
         {

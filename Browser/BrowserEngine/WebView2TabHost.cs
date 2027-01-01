@@ -43,6 +43,7 @@ public sealed class WebView2TabHost : IDisposable
     private readonly Func<string> _paletteShortcutProvider;
     private readonly Func<IReadOnlyDictionary<string, string>?> _customShortcutsProvider;
     private readonly Func<bool> _shouldInterceptEscapeProvider;
+    private readonly Func<bool> _touchpadGesturesEnabledProvider;
     private readonly ILogger<WebView2TabHost> _logger;
     private readonly SemaphoreSlim _initLock = new(1, 1);
 
@@ -59,6 +60,7 @@ public sealed class WebView2TabHost : IDisposable
     private string _profileName = "Default";
     private double _pendingRestoreScrollY;
     private ulong _activeNavigationId;
+    private DateTimeOffset _lastNavStartedUtc = DateTimeOffset.MinValue;
     private CoreWebView2DevToolsProtocolEventReceiver? _securityEventReceiver;
     private CoreWebView2DevToolsProtocolEventReceiver? _visibleSecurityEventReceiver;
 
@@ -79,6 +81,7 @@ public sealed class WebView2TabHost : IDisposable
     public bool HasUnsavedInput { get; private set; }
     public int BlockedRequestCount { get; private set; }
     public double ZoomFactor { get; private set; } = 1.0;
+    public bool IsEditableFocused => _isEditableFocused;
     public bool CanGoBack => _webView?.CanGoBack ?? false;
     public bool CanGoForward => _webView?.CanGoForward ?? false;
 
@@ -95,6 +98,7 @@ public sealed class WebView2TabHost : IDisposable
     public event Action<WebView2TabHost, int, int>? FindMatchCountChanged;
     public event Action<WebView2TabHost, int>? BlockedCountChanged;
     public event Action<WebView2TabHost, VirtualKey, ShortcutModifiers>? ShellShortcutPressed;
+    public event Action<WebView2TabHost, BrowserShortcutCommand>? GestureTriggered;
     public event Action<WebView2TabHost, WebView2>? ControlRecreated;
 
     public bool IsSecureHttps => CurrentUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
@@ -112,7 +116,8 @@ public sealed class WebView2TabHost : IDisposable
         string profileName = "Default",
         Func<string>? paletteShortcutProvider = null,
         Func<IReadOnlyDictionary<string, string>?>? customShortcutsProvider = null,
-        Func<bool>? shouldInterceptEscapeProvider = null)
+        Func<bool>? shouldInterceptEscapeProvider = null,
+        Func<bool>? touchpadGesturesEnabledProvider = null)
     {
         TabId = tabId;
         _environmentService = environmentService;
@@ -127,7 +132,13 @@ public sealed class WebView2TabHost : IDisposable
         _paletteShortcutProvider = paletteShortcutProvider ?? (() => ShortcutRegistry.DefaultCommandPaletteShortcut);
         _customShortcutsProvider = customShortcutsProvider ?? (() => null);
         _shouldInterceptEscapeProvider = shouldInterceptEscapeProvider ?? (() => false);
+        _touchpadGesturesEnabledProvider = touchpadGesturesEnabledProvider ?? (() => true);
     }
+
+    private KeyEventHandler? _webViewKeyDownHandler;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetKeyState")]
+    private static extern short NativeGetKeyState(int nVirtKey);
 
     public WebView2 EnsureControlCreated()
     {
@@ -142,6 +153,8 @@ public sealed class WebView2TabHost : IDisposable
             DefaultBackgroundColor = ColorHelper.FromArgb(255, 17, 19, 22)
         };
         _webView.PreviewKeyDown += OnWebViewPreviewKeyDown;
+        _webViewKeyDownHandler ??= new KeyEventHandler(OnWebViewKeyDownFallback);
+        _webView.AddHandler(UIElement.KeyDownEvent, _webViewKeyDownHandler, true);
         return _webView;
     }
 
@@ -155,14 +168,23 @@ public sealed class WebView2TabHost : IDisposable
         }
     }
 
+    private void OnWebViewKeyDownFallback(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Handled) return;
+        OnWebViewPreviewKeyDown(sender, e);
+    }
+
     private void OnWebViewPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        var ctrl = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        var alt = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
-            .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var ctrl = (NativeGetKeyState(0x11 /* VK_CONTROL */) & 0x8000) != 0 ||
+                   Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
+                       .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var shift = (NativeGetKeyState(0x10 /* VK_SHIFT */) & 0x8000) != 0 ||
+                    Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+                        .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var alt = (NativeGetKeyState(0x12 /* VK_MENU */) & 0x8000) != 0 ||
+                  Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
+                      .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
 
         var modifiers = ShortcutModifiers.None;
         if (ctrl) modifiers |= ShortcutModifiers.Control;
@@ -311,6 +333,56 @@ public sealed class WebView2TabHost : IDisposable
                         }
                     }, { passive: true, capture: true });
                     document.addEventListener('submit', () => notify(false), { passive: true, capture: true });
+
+                    let gAccX = 0, gAccY = 0, gLastTs = 0, gCooldownUntil = 0;
+                    const canAncestorConsume = (startEl, dx, dy) => {
+                        let el = startEl && startEl.nodeType === 1 ? startEl : startEl?.parentElement;
+                        while (el && el !== document.documentElement && el !== document.body) {
+                            const cs = getComputedStyle(el);
+                            if (Math.abs(dy) > Math.abs(dx) && (cs.overflowY === 'auto' || cs.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 2) {
+                                if ((dy < 0 && el.scrollTop > 1) || (dy > 0 && el.scrollTop + el.clientHeight < el.scrollHeight - 1)) return true;
+                            }
+                            if (Math.abs(dx) > Math.abs(dy) && (cs.overflowX === 'auto' || cs.overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 2) {
+                                if ((dx < 0 && el.scrollLeft > 1) || (dx > 0 && el.scrollLeft + el.clientWidth < el.scrollWidth - 1)) return true;
+                            }
+                            el = el.parentElement;
+                        }
+                        return false;
+                    };
+                    window.addEventListener('wheel', (e) => {
+                        if (e.ctrlKey || e.shiftKey) return;
+                        const now = Date.now();
+                        if (now < gCooldownUntil) return;
+                        if (gLastTs && now - gLastTs > 240) { gAccX = 0; gAccY = 0; }
+                        gLastTs = now;
+                        const doc = document.scrollingElement || document.documentElement;
+                        const dx = e.deltaX || 0, dy = e.deltaY || 0;
+                        if (canAncestorConsume(e.target, dx, dy)) { gAccX = 0; gAccY = 0; return; }
+                        const atTop = (window.scrollY || doc.scrollTop || 0) <= 1;
+                        const atLeft = (window.scrollX || doc.scrollLeft || 0) <= 1;
+                        const atRight = (window.scrollX || doc.scrollLeft || 0) + window.innerWidth >= (doc.scrollWidth || 0) - 2;
+                        if (atTop && dy < 0 && Math.abs(dy) > Math.abs(dx) * 1.6) {
+                            gAccY += -dy; gAccX = 0;
+                            if (gAccY >= 220) {
+                                gAccX = 0; gAccY = 0; gCooldownUntil = now + 700;
+                                try { window.chrome?.webview?.postMessage('mew:gesture:reload'); } catch {}
+                            }
+                        } else if (atLeft && dx < 0 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+                            gAccX += -dx; gAccY = 0;
+                            if (gAccX >= 180) {
+                                gAccX = 0; gAccY = 0; gCooldownUntil = now + 700;
+                                try { window.chrome?.webview?.postMessage('mew:gesture:back'); } catch {}
+                            }
+                        } else if (atRight && dx > 0 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+                            gAccX += dx; gAccY = 0;
+                            if (gAccX >= 180) {
+                                gAccX = 0; gAccY = 0; gCooldownUntil = now + 700;
+                                try { window.chrome?.webview?.postMessage('mew:gesture:forward'); } catch {}
+                            }
+                        } else {
+                            gAccX = 0; gAccY = 0;
+                        }
+                    }, { passive: true, capture: true });
                 })();
                 """);
 
@@ -403,6 +475,10 @@ public sealed class WebView2TabHost : IDisposable
         if (_webView is not null)
         {
             _webView.PreviewKeyDown -= OnWebViewPreviewKeyDown;
+            if (_webViewKeyDownHandler is not null)
+            {
+                _webView.RemoveHandler(UIElement.KeyDownEvent, _webViewKeyDownHandler);
+            }
             try { _webView.Close(); } catch { }
             _webView = null;
         }
@@ -731,6 +807,7 @@ public sealed class WebView2TabHost : IDisposable
             ? "view-source:" + args.Uri
             : args.Uri;
         _activeNavigationId = args.NavigationId;
+        _lastNavStartedUtc = DateTimeOffset.UtcNow;
         CurrentSecurityInfo = new SiteSecuritySnapshot(
             "neutral",
             null, null, null, null, false, null);
@@ -1187,6 +1264,29 @@ public sealed class WebView2TabHost : IDisposable
             {
                 _isEditableFocused = false;
             }
+            else if (msg == "mew:gesture:reload")
+            {
+                if (_touchpadGesturesEnabledProvider())
+                {
+                    GestureTriggered?.Invoke(this, BrowserShortcutCommand.Reload);
+                }
+            }
+            else if (msg == "mew:gesture:back")
+            {
+                if (_touchpadGesturesEnabledProvider() && CanGoBack &&
+                    (DateTimeOffset.UtcNow - _lastNavStartedUtc).TotalMilliseconds >= 650)
+                {
+                    GestureTriggered?.Invoke(this, BrowserShortcutCommand.GoBack);
+                }
+            }
+            else if (msg == "mew:gesture:forward")
+            {
+                if (_touchpadGesturesEnabledProvider() && CanGoForward &&
+                    (DateTimeOffset.UtcNow - _lastNavStartedUtc).TotalMilliseconds >= 650)
+                {
+                    GestureTriggered?.Invoke(this, BrowserShortcutCommand.GoForward);
+                }
+            }
         }
         catch
         {
@@ -1272,6 +1372,10 @@ public sealed class WebView2TabHost : IDisposable
         if (_webView is not null)
         {
             _webView.PreviewKeyDown -= OnWebViewPreviewKeyDown;
+            if (_webViewKeyDownHandler is not null)
+            {
+                _webView.RemoveHandler(UIElement.KeyDownEvent, _webViewKeyDownHandler);
+            }
             try { _webView.Close(); } catch { }
             _webView = null;
         }

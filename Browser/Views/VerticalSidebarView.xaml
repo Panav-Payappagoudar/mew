@@ -179,15 +179,21 @@
 
     <Border
         x:Name="SidebarRootBorder"
-        Width="{x:Bind ViewModel.SidebarWidth, Mode=OneWay}"
+        Width="238"
+        HorizontalAlignment="Left"
         Background="{ThemeResource SidebarBackgroundBrush}"
         BorderBrush="{ThemeResource HairlineBorderBrush}"
         BorderThickness="0,0,1,0"
+        SizeChanged="SidebarRoot_SizeChanged"
         PointerEntered="SidebarRoot_PointerEntered"
+        PointerMoved="SidebarRoot_PointerMoved"
         PointerExited="SidebarRoot_PointerExited"
         GotFocus="SidebarRoot_GotFocus"
         LostFocus="SidebarRoot_LostFocus">
-        <Grid>
+        <Grid x:Name="SidebarClipHost">
+            <Grid.Clip>
+                <RectangleGeometry x:Name="SidebarClipRect" />
+            </Grid.Clip>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="Auto" />

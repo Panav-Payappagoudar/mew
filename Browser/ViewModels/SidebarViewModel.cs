@@ -14,6 +14,7 @@ using Browser.UI;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.UI;
+using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 
 namespace Browser.ViewModels;
@@ -74,6 +75,8 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
     public partial double ActiveDownloadPercent { get; set; }
 
     public double SidebarWidth => IsExpanded ? 238 : 54;
+    public double SidebarLayoutWidth => BehaviorMode == SidebarBehaviorMode.ExpandOnHover ? 54 : SidebarWidth;
+    public GridLength SidebarLayoutGridLength => new(SidebarLayoutWidth);
 
     public event Action<Guid>? ToggleMuteRequested;
     public event Action<Guid>? SuspendTabRequested;
@@ -204,6 +207,8 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
             _ => _settings.IsSidebarExpanded
         };
         SetExpandedVisualState(nextExpanded, persistPermanent: false);
+        OnPropertyChanged(nameof(SidebarLayoutWidth));
+        OnPropertyChanged(nameof(SidebarLayoutGridLength));
         foreach (var t in PinnedTabs) t.IsCompact = IsCompactTabs;
         foreach (var row in RegularRows)
         {
@@ -245,6 +250,8 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
         if (IsExpanded == expanded) return;
         IsExpanded = expanded;
         OnPropertyChanged(nameof(SidebarWidth));
+        OnPropertyChanged(nameof(SidebarLayoutWidth));
+        OnPropertyChanged(nameof(SidebarLayoutGridLength));
         foreach (var t in PinnedTabs) t.IsExpanded = IsExpanded;
         foreach (var row in RegularRows)
         {

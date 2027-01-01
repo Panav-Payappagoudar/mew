@@ -7,7 +7,13 @@ public enum AppThemeMode
 {
     Dark = 0,
     Light = 1,
-    System = 2
+    System = 2,
+    Obsidian = 3,
+    Nord = 4,
+    RosePine = 5,
+    Mocha = 6,
+    Forest = 7,
+    Paper = 8
 }
 
 public enum TrackingPreventionMode
@@ -85,6 +91,7 @@ public sealed class BrowserSettings
     // Extensions & Accessibility
     public bool BrowserExtensionsEnabled { get; set; } = true;
     public bool ReducedAnimationsOverride { get; set; } = false;
+    public bool TouchpadGesturesEnabled { get; set; } = true;
     public string CommandPaletteShortcut { get; set; } = Navigation.ShortcutRegistry.DefaultCommandPaletteShortcut;
     public Dictionary<string, string> CustomShortcuts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
@@ -154,6 +161,7 @@ public sealed class BrowserSettings
                 break;
             case "keyboard":
                 ReducedAnimationsOverride = false;
+                TouchpadGesturesEnabled = true;
                 CommandPaletteShortcut = Navigation.ShortcutRegistry.DefaultCommandPaletteShortcut;
                 CustomShortcuts.Clear();
                 break;

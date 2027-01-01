@@ -1,0 +1,823 @@
+<Window
+    x:Class="Browser.Views.SettingsWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+    xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+    mc:Ignorable="d"
+    Title="Mew Settings">
+
+    <Grid x:Name="RootGrid" Background="{ThemeResource ShellBackgroundBrush}">
+        <Grid.Resources>
+            <Style x:Key="SettingsCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource SurfaceElevatedBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource HairlineBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="16,13" />
+            </Style>
+
+            <Style x:Key="SettingsRowTitleStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="13.5" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Foreground" Value="{ThemeResource TextPrimaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+
+            <Style x:Key="SettingsRowDescStyle" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}" />
+                <Setter Property="TextWrapping" Value="Wrap" />
+            </Style>
+
+            <Style x:Key="NavRailButtonStyle" TargetType="Button">
+                <Setter Property="HorizontalAlignment" Value="Stretch" />
+                <Setter Property="HorizontalContentAlignment" Value="Left" />
+                <Setter Property="Background" Value="Transparent" />
+                <Setter Property="BorderThickness" Value="0" />
+                <Setter Property="CornerRadius" Value="6" />
+                <Setter Property="Padding" Value="10,9" />
+                <Setter Property="Foreground" Value="{ThemeResource TextSecondaryBrush}" />
+            </Style>
+        </Grid.Resources>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="46" />
+            <RowDefinition Height="1" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Custom Native Title Bar -->
+        <Grid x:Name="TitleBarGrid" Grid.Row="0" Background="{ThemeResource SidebarBackgroundBrush}">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="228" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition x:Name="RightCaptionInsetColumn" Width="138" />
+            </Grid.ColumnDefinitions>
+
+            <Border x:Name="DragTitleBar" Grid.ColumnSpan="4" Background="Transparent" />
+
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" Margin="18,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                <FontIcon Glyph="&#xE713;" FontSize="15" Foreground="{ThemeResource AccentBrush}" />
+                <TextBlock Text="Settings" FontSize="14" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <Grid x:Name="TitleSearchHost" Grid.Column="1" VerticalAlignment="Center" MaxWidth="420" HorizontalAlignment="Left" Width="340" Margin="12,0">
+                <TextBox
+                    x:Name="SettingsSearchBox"
+                    PlaceholderText="Search settings, shortcuts, extensions..."
+                    Height="32"
+                    FontSize="12.5"
+                    VerticalContentAlignment="Center"
+                    TextChanged="SettingsSearchBox_TextChanged" />
+            </Grid>
+
+            <Border
+                x:Name="SavedBadge"
+                Grid.Column="2"
+                VerticalAlignment="Center"
+                Margin="0,0,10,0"
+                Padding="10,4"
+                CornerRadius="12"
+                Background="{ThemeResource AccentSubtleBrush}"
+                Opacity="0">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <FontIcon Glyph="&#xE73E;" FontSize="11" Foreground="{ThemeResource AccentBrush}" />
+                    <TextBlock Text="Saved" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource AccentBrush}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="1" Background="{ThemeResource HairlineBorderBrush}" />
+
+        <!-- Two-Pane Native Settings Workspace -->
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="228" />
+                <ColumnDefinition Width="1" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Navigation Rail -->
+            <ScrollViewer Grid.Column="0" Background="{ThemeResource SidebarBackgroundBrush}" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="NavRailPanel" Spacing="3" Padding="10,14">
+                    <Button x:Name="NavGeneral" Tag="general" Style="{StaticResource NavRailButtonStyle}" Click="NavButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="11">
+                            <FontIcon Glyph="&#xE80F;" FontSize="14" />
+                            <TextBlock Text="General" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavAppearance" Tag="appearance" Style="{StaticResource NavRailButtonStyle}" Click="NavButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="11">
+                            <FontIcon Glyph="&#xE790;" FontSize="14" />
+                            <TextBlock Text="Appearance" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavTabs" Tag="tabs" Style="{StaticResource NavRailButtonStyle}" Click="NavButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="11">
+                            <FontIcon Glyph="&#xE737;" FontSize="14" />
+                            <TextBlock Text="Tabs &amp; Performance" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavSearch" Tag="search" Style="{StaticResource NavRailButtonStyle}" Click="NavButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="11">
+                            <FontIcon Glyph="&#xE721;" FontSize="14" />
+                            <TextBlock Text="Search &amp; Address Bar" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavPrivacy" Tag="privacy" Style="{StaticResource NavRailButtonStyle}" Click="NavButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="11">
+                            <FontIcon Glyph="&#xE72E;" FontSize="14" />
+                            <TextBlock Text="Privacy &amp; Security" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavDownloads" Tag="downloads" Style="{StaticResource NavRailButtonStyle}" Click="NavButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="11">
+                            <FontIcon Glyph="&#xE896;" FontSize="14" />
+                            <TextBlock Text="Downloads" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavExtensions" Tag="extensions" Style="{StaticResource NavRailButtonStyle}" Click="NavButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="11">
+                            <FontIcon Glyph="&#xEA86;" FontSize="14" />
+                            <TextBlock Text="Extensions" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavKeyboard" Tag="keyboard" Style="{StaticResource NavRailButtonStyle}" Click="NavButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="11">
+                            <FontIcon Glyph="&#xE765;" FontSize="14" />
+                            <TextBlock Text="Shortcuts &amp; Access" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="NavUpdates" Tag="updates" Style="{StaticResource NavRailButtonStyle}" Click="NavButton_Click">
+                        <StackPanel Orientation="Horizontal" Spacing="11">
+                            <FontIcon Glyph="&#xE895;" FontSize="14" />
+                            <TextBlock Text="Updates &amp; Reset" FontSize="13" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </ScrollViewer>
+
+            <Border Grid.Column="1" Background="{ThemeResource HairlineBorderBrush}" />
+
+            <!-- Right Spacious Content Canvas -->
+            <ScrollViewer x:Name="ContentScroll" Grid.Column="2" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="RightContentContainer" MaxWidth="740" HorizontalAlignment="Stretch" Padding="32,24,32,36" Spacing="18">
+
+                    <!-- Page Header -->
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Spacing="3">
+                            <TextBlock x:Name="SectionTitleText" Text="General" FontSize="22" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <TextBlock x:Name="SectionSubtitleText" Text="Startup behaviour, homepage, language, and default browser settings." FontSize="12.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button
+                            x:Name="ResetSectionBtn"
+                            Grid.Column="1"
+                            VerticalAlignment="Center"
+                            Padding="12,6"
+                            Click="ResetSectionBtn_Click">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <FontIcon Glyph="&#xE777;" FontSize="12" />
+                                <TextBlock Text="Reset Section" FontSize="12" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <!-- 1. General -->
+                    <StackPanel x:Name="PanelGeneral" Tag="general startup homepage home language default browser" Spacing="10">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MinWidth="0" />
+                                    <ColumnDefinition Width="260" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="On Startup" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Choose what Mew opens when you start a new browser session." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ComboBox x:Name="StartupBehaviorCombo" Grid.Column="1" HorizontalAlignment="Stretch" VerticalAlignment="Center" SelectionChanged="AnyControl_Changed">
+                                    <ComboBoxItem Content="Restore previous session (lazy)" Tag="RestorePreviousSession" />
+                                    <ComboBoxItem Content="Open the New Tab page" Tag="OpenNewTabPage" />
+                                    <ComboBoxItem Content="Open configured Homepage URL" Tag="OpenHomepage" />
+                                </ComboBox>
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MinWidth="0" />
+                                    <ColumnDefinition Width="260" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Homepage URL" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Used by Alt+Home, the Home toolbar button, and Open Homepage startup." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <TextBox x:Name="HomepageUrlBox" Grid.Column="1" PlaceholderText="mew://newtab or https://..." VerticalAlignment="Center" LostFocus="TextSetting_LostFocus" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MinWidth="0" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Home button opens New Tab Page" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="When enabled, pressing Home opens the native Start Page instead of Homepage URL." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="HomeButtonOpensNewTabToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MinWidth="0" />
+                                    <ColumnDefinition Width="220" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Preferred Web Language" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="BCP-47 tag (e.g. en-US). Leave blank for OS default. Takes effect on restart." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <TextBox x:Name="PreferredLanguageBox" Grid.Column="1" PlaceholderText="System default" VerticalAlignment="Center" LostFocus="TextSetting_LostFocus" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MinWidth="0" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Default Windows Browser" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Open Windows Settings to set Mew as your default HTTP/HTTPS handler." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Content="Default Apps..." Click="SetDefaultBrowserBtn_Click" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 2. Appearance -->
+                    <StackPanel x:Name="PanelAppearance" Tag="appearance theme dark light obsidian nord rose pine mocha forest paper system sidebar hover collapse toolbar home bookmarks history downloads split zoom quick pins reader" Spacing="10" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="12">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="Application Theme" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Curated palettes applied instantaneously across all windows, sidebars, and pages." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <GridView
+                                    x:Name="ThemeSwatchGrid"
+                                    SelectionMode="Single"
+                                    ScrollViewer.VerticalScrollBarVisibility="Disabled"
+                                    SelectionChanged="ThemeSwatchGrid_SelectionChanged">
+                                    <GridView.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <ItemsWrapGrid Orientation="Horizontal" MaximumRowsOrColumns="3" />
+                                        </ItemsPanelTemplate>
+                                    </GridView.ItemsPanel>
+                                    <GridView.ItemContainerStyle>
+                                        <Style TargetType="GridViewItem">
+                                            <Setter Property="Margin" Value="0,0,8,8" />
+                                            <Setter Property="Padding" Value="0" />
+                                            <Setter Property="CornerRadius" Value="8" />
+                                        </Style>
+                                    </GridView.ItemContainerStyle>
+                                    <GridView.ItemTemplate>
+                                        <DataTemplate>
+                                            <Border
+                                                Width="196"
+                                                Padding="10,9"
+                                                CornerRadius="8"
+                                                Background="{Binding CardBackground}"
+                                                BorderBrush="{Binding BorderBrush}"
+                                                BorderThickness="1.5">
+                                                <Grid ColumnSpacing="10">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="40" />
+                                                        <ColumnDefinition Width="*" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <!-- Mini browser preview chip -->
+                                                    <Border Height="34" CornerRadius="5" Background="{Binding ShellBrush}" BorderBrush="{Binding HairlineBrush}" BorderThickness="1">
+                                                        <Grid>
+                                                            <Grid.ColumnDefinitions>
+                                                                <ColumnDefinition Width="12" />
+                                                                <ColumnDefinition Width="*" />
+                                                            </Grid.ColumnDefinitions>
+                                                            <Border Grid.Column="0" Background="{Binding SidebarBrush}" />
+                                                            <Ellipse Grid.Column="1" Width="10" Height="10" Fill="{Binding AccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                        </Grid>
+                                                    </Border>
+                                                    <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold" Foreground="{Binding TitleBrush}" TextTrimming="CharacterEllipsis" />
+                                                        <TextBlock Text="{Binding Tagline}" FontSize="11" Foreground="{Binding SubtitleBrush}" TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </DataTemplate>
+                                    </GridView.ItemTemplate>
+                                </GridView>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MinWidth="0" />
+                                        <ColumnDefinition Width="240" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Vertical Sidebar Behaviour" Style="{StaticResource SettingsRowTitleStyle}" />
+                                        <TextBlock Text="Keep tabs expanded, collapsed to favicons, or expand smoothly on pointer hover." Style="{StaticResource SettingsRowDescStyle}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="SidebarBehaviorCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="SidebarBehaviorCombo_SelectionChanged">
+                                        <ComboBoxItem Content="Always Expanded" Tag="AlwaysExpanded" />
+                                        <ComboBoxItem Content="Always Collapsed" Tag="AlwaysCollapsed" />
+                                        <ComboBoxItem Content="Expand on Hover" Tag="ExpandOnHover" />
+                                    </ComboBox>
+                                </Grid>
+                                <Grid x:Name="SidebarHoverDelayRow" ColumnSpacing="16" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MinWidth="0" />
+                                        <ColumnDefinition Width="150" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Hover Collapse Delay (ms)" Style="{StaticResource SettingsRowTitleStyle}" />
+                                        <TextBlock Text="How long to wait after pointer leaves before collapsing." Style="{StaticResource SettingsRowDescStyle}" />
+                                    </StackPanel>
+                                    <NumberBox x:Name="SidebarHoverDelayBox" Grid.Column="1" Minimum="50" Maximum="2000" SmallChange="50" SpinButtonPlacementMode="Inline" ValueChanged="NumberSetting_ValueChanged" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MinWidth="0" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Compact Tab Rows" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Reduce vertical row padding to fit more open tabs in the sidebar." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="CompactTabsToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" MinWidth="0" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Show Start Page Shortcuts (Quick Pins)" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Display your manually pinned website shortcuts on blank tabs." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="ShowQuickPinsToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <Grid>
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="Toolbar Controls" Style="{StaticResource SettingsRowTitleStyle}" />
+                                        <TextBlock Text="Choose which action buttons appear in the top navigation bar." Style="{StaticResource SettingsRowDescStyle}" />
+                                    </StackPanel>
+                                    <Button Content="Restore Defaults" HorizontalAlignment="Right" VerticalAlignment="Center" Click="RestoreToolbarBtn_Click" />
+                                </Grid>
+                                <Border Height="1" Background="{ThemeResource HairlineBorderBrush}" />
+                                <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock Text="Show Bookmarks Bar (Ctrl+Shift+B)" FontSize="13" VerticalAlignment="Center" /><ToggleSwitch x:Name="ShowBookmarksBarToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" /></Grid>
+                                <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock Text="Home button (Alt+Home)" FontSize="13" VerticalAlignment="Center" /><ToggleSwitch x:Name="ShowHomeBtnToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" /></Grid>
+                                <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock Text="Sidebar toggle button (Ctrl+B)" FontSize="13" VerticalAlignment="Center" /><ToggleSwitch x:Name="ShowSidebarBtnToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" /></Grid>
+                                <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock Text="Bookmarks button (Ctrl+Shift+O)" FontSize="13" VerticalAlignment="Center" /><ToggleSwitch x:Name="ShowBookmarksBtnToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" /></Grid>
+                                <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock Text="History button (Ctrl+H)" FontSize="13" VerticalAlignment="Center" /><ToggleSwitch x:Name="ShowHistoryBtnToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" /></Grid>
+                                <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock Text="Downloads button (Ctrl+J)" FontSize="13" VerticalAlignment="Center" /><ToggleSwitch x:Name="ShowDownloadsBtnToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" /></Grid>
+                                <Grid ColumnSpacing="12"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock Text="Split View button (Ctrl+\)" FontSize="13" VerticalAlignment="Center" /><ToggleSwitch x:Name="ShowSplitViewBtnToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" /></Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MinWidth="0" />
+                                        <ColumnDefinition Width="170" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Default Page Zoom" Style="{StaticResource SettingsRowTitleStyle}" />
+                                        <TextBlock Text="Applied to sites without a custom per-site zoom factor." Style="{StaticResource SettingsRowDescStyle}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="DefaultZoomCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="AnyControl_Changed">
+                                        <ComboBoxItem Content="80%" Tag="0.8" />
+                                        <ComboBoxItem Content="90%" Tag="0.9" />
+                                        <ComboBoxItem Content="100% (Default)" Tag="1.0" />
+                                        <ComboBoxItem Content="110%" Tag="1.1" />
+                                        <ComboBoxItem Content="125%" Tag="1.25" />
+                                        <ComboBoxItem Content="150%" Tag="1.5" />
+                                    </ComboBox>
+                                </Grid>
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MinWidth="0" />
+                                        <ColumnDefinition Width="150" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Reader Mode Font Size (px)" Style="{StaticResource SettingsRowTitleStyle}" />
+                                        <TextBlock Text="Text size when viewing articles in Reader Mode." Style="{StaticResource SettingsRowDescStyle}" />
+                                    </StackPanel>
+                                    <NumberBox x:Name="ReaderFontSizeBox" Grid.Column="1" Minimum="12" Maximum="32" SpinButtonPlacementMode="Inline" ValueChanged="NumberSetting_ValueChanged" />
+                                </Grid>
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MinWidth="0" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Reader Mode Dark Surface" Style="{StaticResource SettingsRowTitleStyle}" />
+                                        <TextBlock Text="Use dark reading background inside distraction-free Reader Mode." Style="{StaticResource SettingsRowDescStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="ReaderDarkBgToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 3. Tabs & Performance -->
+                    <StackPanel x:Name="PanelTabs" Tag="tabs windows suspend performance memory lifecycle close confirm" Spacing="10" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Open New Tabs at End of List" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Turn off to insert newly opened tabs immediately next to the active tab." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="OpenNewTabsAtEndToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Confirm Closing Windows with Multiple Tabs" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Prompt before closing a browser window that has more than one open tab." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="ConfirmCloseMultipleTabsToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Automatically Suspend Inactive Background Tabs" Style="{StaticResource SettingsRowTitleStyle}" />
+                                        <TextBlock Text="Reduce CPU and working set of background pages using WebView2 suspension and EcoQoS." Style="{StaticResource SettingsRowDescStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="AutoSuspendToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                                </Grid>
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="150" /></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Suspension Delay (seconds)" Style="{StaticResource SettingsRowTitleStyle}" />
+                                        <TextBlock Text="Idle time before background tabs are suspended." Style="{StaticResource SettingsRowDescStyle}" />
+                                    </StackPanel>
+                                    <NumberBox x:Name="SuspendTimeoutBox" Grid.Column="1" Minimum="15" Maximum="3600" SpinButtonPlacementMode="Inline" ValueChanged="NumberSetting_ValueChanged" />
+                                </Grid>
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="150" /></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Maximum Live Background WebViews" Style="{StaticResource SettingsRowTitleStyle}" />
+                                        <TextBlock Text="Oldest inactive tabs beyond this limit are discarded cleanly with scroll-Y saved." Style="{StaticResource SettingsRowDescStyle}" />
+                                    </StackPanel>
+                                    <NumberBox x:Name="MaxLiveWebViewsBox" Grid.Column="1" Minimum="2" Maximum="24" SpinButtonPlacementMode="Inline" ValueChanged="NumberSetting_ValueChanged" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 4. Search -->
+                    <StackPanel x:Name="PanelSearch" Tag="search engine omnibox suggestions address bar google duckduckgo bing custom" Spacing="10" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Default Search Engine" Style="{StaticResource SettingsRowTitleStyle}" />
+                                        <TextBlock Text="Used when typing search queries into the address bar or Start Page." Style="{StaticResource SettingsRowDescStyle}" />
+                                    </StackPanel>
+                                    <ComboBox x:Name="SearchEngineCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="SearchEngineCombo_SelectionChanged" />
+                                </Grid>
+                                <TextBox x:Name="CustomSearchTemplateBox" Header="Custom Search URL ({query} placeholder)" PlaceholderText="https://example.com/search?q={query}" Visibility="Collapsed" LostFocus="TextSetting_LostFocus" />
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Allow Search from Address Bar" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="When disabled, only explicit URLs navigate unless prefixed with '? '." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AddressBarSearchToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Show Omnibox Suggestions" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Show open tabs, bookmarks, history, and search suggestions as you type." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="SearchSuggestionsToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 5. Privacy & Security -->
+                    <StackPanel x:Name="PanelPrivacy" Tag="privacy security adblock tracking https autofill password cookies permissions clear data" Spacing="10" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Ad &amp; Tracker Blocking" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Filter known tracking domains and apply cosmetic cleanup globally." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AdBlockingToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="230" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Tracking Prevention Level" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Controls WebView2 third-party tracker storage and script restrictions." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ComboBox x:Name="TrackingPreventionCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="AnyControl_Changed">
+                                    <ComboBoxItem Content="None" Tag="None" />
+                                    <ComboBoxItem Content="Basic" Tag="Basic" />
+                                    <ComboBoxItem Content="Balanced (Recommended)" Tag="Balanced" />
+                                    <ComboBoxItem Content="Strict" Tag="Strict" />
+                                </ComboBox>
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Automatic HTTPS Upgrade" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Default bare domains typed in the address bar to encrypted HTTPS." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="HttpsUpgradeToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="12">
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="WebView2 Platform Password Autosave" Style="{StaticResource SettingsRowTitleStyle}" />
+                                        <TextBlock Text="Allow Evergreen WebView2's built-in credential prompt when enabled." Style="{StaticResource SettingsRowDescStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="PasswordAutosaveToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                                </Grid>
+                                <Grid ColumnSpacing="16">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="General Form Autofill" Style="{StaticResource SettingsRowTitleStyle}" />
+                                        <TextBlock Text="Allow non-password address and form autofill inside WebView2." Style="{StaticResource SettingsRowDescStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch x:Name="GeneralAutofillToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Cookies, Site Permissions &amp; Browsing Data" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Inspect cookies, revoke site camera/mic/location grants, or clear history and cache." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <Button x:Name="OpenPrivacyPermissionsBtn" Grid.Column="1" Content="Manage Site Data..." Click="OpenPrivacyPermissionsBtn_Click" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 6. Downloads -->
+                    <StackPanel x:Name="PanelDownloads" Tag="downloads folder location ask save notifications" Spacing="10" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="12">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <TextBox x:Name="DownloadFolderBox" Header="Download Location (blank = Windows Downloads)" PlaceholderText="Default Windows Downloads folder" LostFocus="TextSetting_LostFocus" />
+                                <Button x:Name="BrowseDownloadFolderBtn" Grid.Column="1" VerticalAlignment="Bottom" Content="Browse..." Click="BrowseDownloadFolderBtn_Click" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Ask Where to Save Each Download" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Open a Save File dialog before starting each download." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="AskWhereToSaveToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Download Complete Banner" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Show a subtle completion notification bar with Open and Folder actions." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="ShowDownloadNotificationsToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 7. Extensions -->
+                    <StackPanel x:Name="PanelExtensions" Tag="extensions chrome web store unpacked crx webview2 addons" Spacing="10" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Enable WebView2 Unpacked Extensions" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Enables CoreWebView2Extension loading for newly initialized browser runtimes." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="BrowserExtensionsToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+
+                        <InfoBar
+                            IsOpen="True"
+                            IsClosable="False"
+                            Severity="Informational"
+                            Title="WebView2 Extension Scope"
+                            Message="Evergreen WebView2 supports local unpacked extension folders containing manifest.json. Direct Chrome Web Store (.crx) installation, toolbar extension popups, and chrome.tabs/windows shell APIs are not supported by WebView2." />
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="InstallUnpackedExtensionBtn" Content="Install Unpacked Folder..." Style="{ThemeResource AccentButtonStyle}" Click="InstallUnpackedExtensionBtn_Click" />
+                                    <Button x:Name="RefreshExtensionsBtn" Content="Refresh" Click="RefreshExtensionsBtn_Click" />
+                                </StackPanel>
+                                <Border x:Name="PendingExtensionReviewPanel" Visibility="Collapsed" Padding="12" CornerRadius="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock x:Name="PendingExtensionSummaryText" FontSize="12.5" TextWrapping="Wrap" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button Content="Confirm Install" Style="{ThemeResource AccentButtonStyle}" Click="ConfirmInstallExtensionBtn_Click" />
+                                            <Button Content="Cancel" Click="CancelInstallExtensionBtn_Click" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock x:Name="ExtensionStatusText" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                <ListView x:Name="ExtensionsList" MaxHeight="240" SelectionMode="None" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem">
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Padding" Value="4,2" />
+                                        </Style>
+                                    </ListView.ItemContainerStyle>
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid ColumnSpacing="8" Padding="4,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" MinWidth="0" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel MinWidth="0">
+                                                    <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                    <TextBlock Text="{Binding StateLabel}" FontSize="11.5" Foreground="{ThemeResource TextMutedBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                </StackPanel>
+                                                <Button Grid.Column="1" Content="{Binding ToggleLabel}" Padding="10,4" FontSize="12" Click="ToggleExtensionRow_Click" Tag="{Binding}" />
+                                                <Button Grid.Column="2" Content="Remove" Padding="10,4" FontSize="12" Click="RemoveExtensionRow_Click" Tag="{Binding}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 8. Keyboard & Accessibility -->
+                    <StackPanel x:Name="PanelKeyboard" Tag="keyboard shortcuts hotkeys keybindings accessibility reduced motion animations touchpad gestures swipe trackpad pull refresh command palette ctrl+w" Spacing="10" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Laptop Touchpad &amp; Swipe Gestures" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Two-finger swipe Left/Right for Back/Forward, and pull down at top of page to Reload." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="TouchpadGesturesToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Reduce UI Animations &amp; Transitions" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Disable sidebar width animations and overlay fade/slide transitions." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="ReducedAnimationsToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="220" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Command Palette Shortcut" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Ctrl+K stays reserved for Address Bar web search." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <ComboBox x:Name="CommandPaletteShortcutCombo" Grid.Column="1" HorizontalAlignment="Stretch" SelectionChanged="CommandPaletteShortcutCombo_SelectionChanged" />
+                            </Grid>
+                        </Border>
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Customise a Command Shortcut" Style="{StaticResource SettingsRowTitleStyle}" />
+                                <Grid ColumnSpacing="8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="150" />
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <ComboBox x:Name="ShortcutCommandCombo" HorizontalAlignment="Stretch" />
+                                    <TextBox x:Name="ShortcutChordBox" Grid.Column="1" PlaceholderText="e.g. Ctrl+Alt+M" />
+                                    <Button Grid.Column="2" Content="Assign" Click="AssignShortcutBtn_Click" />
+                                    <Button Grid.Column="3" Content="Reset" Click="ClearSelectedShortcutBtn_Click" />
+                                </Grid>
+                                <TextBlock x:Name="ShortcutValidationText" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+                                <Border Height="1" Background="{ThemeResource HairlineBorderBrush}" Margin="0,2" />
+                                <ListView x:Name="ShortcutCatalogList" MaxHeight="260" SelectionMode="None" ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                    <ListView.ItemContainerStyle>
+                                        <Style TargetType="ListViewItem">
+                                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                            <Setter Property="Padding" Value="4,2" />
+                                        </Style>
+                                    </ListView.ItemContainerStyle>
+                                    <ListView.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid ColumnSpacing="10" Padding="4,5">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" MinWidth="0" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel MinWidth="0">
+                                                    <TextBlock Text="{Binding Label}" FontSize="12.5" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                    <TextBlock Text="{Binding Category}" FontSize="11" Foreground="{ThemeResource TextMutedBrush}" TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="{Binding ChordBadge}" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{ThemeResource AccentBrush}" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListView.ItemTemplate>
+                                </ListView>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 9. Updates & Reset -->
+                    <StackPanel x:Name="PanelUpdates" Tag="updates check version github reset defaults backup" Spacing="10" Visibility="Collapsed">
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="Mew Browser Updates" Style="{StaticResource SettingsRowTitleStyle}" />
+                                <TextBlock x:Name="UpdateResultText" Text="Mew Browser" Style="{StaticResource SettingsRowDescStyle}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="CheckUpdatesBtn" Content="Check for Updates" Style="{ThemeResource AccentButtonStyle}" Click="CheckUpdatesBtn_Click" />
+                                    <Button x:Name="DownloadVerifyUpdateBtn" Content="Download Verified Update" Visibility="Collapsed" Click="DownloadVerifyUpdateBtn_Click" />
+                                    <Button x:Name="CancelUpdateDownloadBtn" Content="Cancel" Visibility="Collapsed" Click="CancelUpdateDownloadBtn_Click" />
+                                    <Button x:Name="OpenReleasePageBtn" Content="Open Download Page" Visibility="Collapsed" Click="OpenReleasePageBtn_Click" />
+                                </StackPanel>
+                                <ProgressBar x:Name="UpdateProgressBar" Minimum="0" Maximum="100" Visibility="Collapsed" />
+                                <Border x:Name="UpdateConsentPanel" Visibility="Collapsed" Padding="12" CornerRadius="6" Background="{ThemeResource SubtleFillColorSecondaryBrush}" BorderBrush="{ThemeResource HairlineBorderBrush}" BorderThickness="1">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock x:Name="UpdateConsentDetailsText" FontSize="12" TextWrapping="Wrap" />
+                                        <Button x:Name="LaunchVerifiedInstallerBtn" Content="Back Up Profile &amp; Install Update" Style="{ThemeResource AccentButtonStyle}" Click="LaunchVerifiedInstallerBtn_Click" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource SettingsCardStyle}">
+                            <Grid ColumnSpacing="16">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="Restore All Settings to Defaults" Style="{StaticResource SettingsRowTitleStyle}" />
+                                    <TextBlock Text="Resets appearance, tabs, search, privacy toggles, and shortcuts without deleting bookmarks or history." Style="{StaticResource SettingsRowDescStyle}" />
+                                </StackPanel>
+                                <Button x:Name="ResetSettingsBtn" Grid.Column="1" Content="Reset All Defaults" Click="ResetSettingsBtn_Click" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</Window>

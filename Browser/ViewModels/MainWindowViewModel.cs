@@ -255,6 +255,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     }
 
     public event Func<Guid, string, Task>? NavigateTabRequested;
+    public event Action<Guid>? ResetTabToStartPageRequested;
     public event Action<Guid>? BackRequested;
     public event Action<Guid>? ForwardRequested;
     public event Action<Guid>? ReloadRequested;
@@ -370,6 +371,10 @@ public sealed partial class MainWindowViewModel : ObservableObject
             targetTab.Url = string.Empty;
             targetTab.Title = "New Tab";
             targetTab.LastErrorText = null;
+            targetTab.CanGoBack = false;
+            targetTab.CanGoForward = false;
+            targetTab.LifecycleState = TabLifecycleState.Unloaded;
+            ResetTabToStartPageRequested?.Invoke(targetTab.Id);
             ShowStartPage();
             Sidebar.RefreshFromManager();
             return;
@@ -466,6 +471,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
     private void ReloadOrStop()
     {
         if (FocusedTargetTab is not { } tab) return;
+        if (tab.IsBlankStartPage)
+        {
+            HasError = false;
+            tab.LastErrorText = null;
+            ShowStartPage();
+            ReloadRequested?.Invoke(tab.Id);
+            return;
+        }
         if (IsLoading)
         {
             StopRequested?.Invoke(tab.Id);

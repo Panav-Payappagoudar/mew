@@ -88,9 +88,9 @@ public sealed class PrivacyService
 
         core.Profile.PreferredColorScheme = _settings.Theme switch
         {
-            AppThemeMode.Dark => CoreWebView2PreferredColorScheme.Dark,
-            AppThemeMode.Light => CoreWebView2PreferredColorScheme.Light,
-            _ => CoreWebView2PreferredColorScheme.Auto
+            AppThemeMode.Light or AppThemeMode.Paper => CoreWebView2PreferredColorScheme.Light,
+            AppThemeMode.System => CoreWebView2PreferredColorScheme.Auto,
+            _ => CoreWebView2PreferredColorScheme.Dark
         };
     }
 

@@ -67,7 +67,8 @@ public static class SecurityNavigationPolicy
         string? messageSourceUrl,
         string? payload)
     {
-        if (payload is not ("mew:dirty:1" or "mew:dirty:0" or "mew:edit:1" or "mew:edit:0"))
+        if (payload is not ("mew:dirty:1" or "mew:dirty:0" or "mew:edit:1" or "mew:edit:0" or
+                            "mew:gesture:back" or "mew:gesture:forward" or "mew:gesture:reload"))
         {
             return false;
         }

@@ -2743,37 +2743,42 @@ public sealed class LiveVerificationRunner
             settings.SidebarMode = Browser.Core.Core.SidebarBehaviorMode.AlwaysCollapsed;
             settings.IsSidebarExpanded = false;
             window.ApplyExternalSettingsUpdate();
-            await Task.Delay(250);
+            await Task.Delay(320);
             var collapsedWidth = sbCtrl.ActualWidth;
             bool collapsedOk = !sbVm.IsExpanded && collapsedWidth <= 70;
 
             settings.SidebarMode = Browser.Core.Core.SidebarBehaviorMode.AlwaysExpanded;
             settings.IsSidebarExpanded = true;
             window.ApplyExternalSettingsUpdate();
-            await Task.Delay(250);
+            await Task.Delay(320);
             bool expandedOk = sbVm.IsExpanded && sbCtrl.ActualWidth >= 180;
 
             settings.SidebarMode = Browser.Core.Core.SidebarBehaviorMode.ExpandOnHover;
             settings.SidebarHoverCollapseDelayMs = 80;
             window.ApplyExternalSettingsUpdate();
-            await Task.Delay(250);
-            bool hoverInitCollapsed = !sbVm.IsExpanded;
+            await Task.Delay(320);
+            double contentWCollapsed = window.ContentOverlayGridForVerification.ActualWidth;
+            bool hoverInitCollapsed = !sbVm.IsExpanded && sbCtrl.ActualWidth <= 70;
             sbVm.SetHoverExpanded(true);
-            await Task.Delay(120);
-            bool hoverExpanded = sbVm.IsExpanded;
+            await Task.Delay(320);
+            double contentWExpanded = window.ContentOverlayGridForVerification.ActualWidth;
+            bool hoverOverlayPreservesPageWidth = Math.Abs(contentWExpanded - contentWCollapsed) <= 1.5;
+            bool hoverExpanded = sbVm.IsExpanded && sbCtrl.ActualWidth >= 180 && hoverOverlayPreservesPageWidth;
             sbVm.SetHoverExpanded(false);
-            await Task.Delay(120);
-            bool hoverStillCollapsed = !sbVm.IsExpanded;
-            bool focusGuardWorks = true;
-            sbCtrl.Focus(FocusState.Programmatic);
-            sbVm.SetHoverExpanded(true);
-            await Task.Delay(60);
-            focusGuardWorks = sbVm.IsExpanded;
+            await Task.Delay(320);
+            bool hoverStillCollapsed = !sbVm.IsExpanded && sbCtrl.ActualWidth <= 70;
+            bool focusGuardWorks = sbCtrl.Focus(FocusState.Keyboard);
+            await Task.Delay(250);
+            focusGuardWorks = focusGuardWorks && sbVm.IsExpanded;
+            window.AddressBoxForVerification.Focus(FocusState.Programmatic);
+            await Task.Delay(320);
+            bool hoverCollapsedAfterProgrammaticFocus = !sbVm.IsExpanded && sbCtrl.ActualWidth <= 70;
             settings.SidebarMode = Browser.Core.Core.SidebarBehaviorMode.AlwaysExpanded;
             settings.IsSidebarExpanded = true;
             window.ApplyExternalSettingsUpdate();
-            bool sidebarOk = collapsedOk && expandedOk && hoverInitCollapsed && hoverExpanded && hoverStillCollapsed && focusGuardWorks;
-            if (!sidebarOk) notes.Add($"Sidebar: c={collapsedOk}({collapsedWidth}), e={expandedOk}, h={hoverInitCollapsed}/{hoverExpanded}/{hoverStillCollapsed}, fg={focusGuardWorks}");
+            await Task.Delay(320);
+            bool sidebarOk = collapsedOk && expandedOk && hoverInitCollapsed && hoverExpanded && hoverStillCollapsed && focusGuardWorks && hoverCollapsedAfterProgrammaticFocus;
+            if (!sidebarOk) notes.Add($"Sidebar: c={collapsedOk}({collapsedWidth:F0}), e={expandedOk}, h={hoverInitCollapsed}/{hoverExpanded}/{hoverStillCollapsed}, overlayW={hoverOverlayPreservesPageWidth}({contentWCollapsed:F0}->{contentWExpanded:F0}), fg={focusGuardWorks}, postFocus={hoverCollapsedAfterProgrammaticFocus}");
 
             // 3. TOOLBAR: hide all 6 controls, restore defaults, change homepage & verify Home navigation
             settings.ShowHomeButtonOnToolbar = false;
@@ -2808,8 +2813,34 @@ public sealed class LiveVerificationRunner
             await Task.Delay(800);
             var homeTab = window.ViewModel.TabManager.ActiveTab!;
             bool homeNavOk = homeTab.Title.Contains("CustomHomeUI", StringComparison.OrdinalIgnoreCase);
-            bool toolbarOk = allHidden && allRestored && homeNavOk;
-            if (!toolbarOk) notes.Add($"Toolbar: hidden={allHidden}, restored={allRestored}, home={homeNavOk} ({homeTab.Title})");
+
+            // Verify Home (mew://newtab) followed by Reload stays on Start Page and does not reload the previous page
+            await window.NavigateForVerificationAsync(homeTab.Id, $"http://127.0.0.1:{port}/ed", 10000);
+            settings.HomeButtonOpensNewTab = true;
+            await window.ViewModel.GoHomeCommand.ExecuteAsync(null);
+            await Task.Delay(250);
+            bool wentToBlankStartPage = homeTab.IsBlankStartPage && window.ViewModel.IsStartPageVisible && window.TryGetTabHost(homeTab.Id) is null;
+            window.ViewModel.ReloadOrStopCommand.Execute(null);
+            await Task.Delay(350);
+            bool homeReloadStaysHome = homeTab.IsBlankStartPage && window.ViewModel.IsStartPageVisible && window.TryGetTabHost(homeTab.Id) is null;
+            settings.HomeButtonOpensNewTab = false;
+
+            // Verify Omnibox SuggestionsOverlay aligns directly beneath AddressBarBorder (X & Width)
+            window.ViewModel.UpdateSuggestions("http");
+            await Task.Delay(120);
+            var overlayGrid = window.ContentOverlayGridForVerification;
+            var addrPt = window.AddressBarBorderForVerification.TransformToVisual(overlayGrid).TransformPoint(new Windows.Foundation.Point(0, 0));
+            var suggPt = window.SuggestionsOverlayForVerification.TransformToVisual(overlayGrid).TransformPoint(new Windows.Foundation.Point(0, 0));
+            double addrW = window.AddressBarBorderForVerification.ActualWidth;
+            double suggW = window.SuggestionsOverlayForVerification.ActualWidth;
+            bool omniboxAlignedOk = window.ViewModel.IsSuggestionsOpen &&
+                                    addrW > 100 &&
+                                    Math.Abs(addrPt.X - suggPt.X) <= 3.0 &&
+                                    Math.Abs(addrW - suggW) <= 5.0;
+            window.ViewModel.IsSuggestionsOpen = false;
+
+            bool toolbarOk = allHidden && allRestored && homeNavOk && wentToBlankStartPage && homeReloadStaysHome && omniboxAlignedOk;
+            if (!toolbarOk) notes.Add($"Toolbar: hidden={allHidden}, restored={allRestored}, home={homeNavOk} ({homeTab.Title}), homeReload={wentToBlankStartPage}/{homeReloadStaysHome}, omnibox={omniboxAlignedOk} (ax={addrPt.X:F0},sx={suggPt.X:F0},aw={addrW:F0},sw={suggW:F0})");
 
             // 4. KEYBOARD: Ctrl+W multi-tab/multi-win/private/last, Ctrl+Shift+T, Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+L, editing safety
             var kTab2 = window.ViewModel.TabManager.CreateTab($"http://127.0.0.1:{port}/ed", "EdPage", activate: true);
@@ -2853,6 +2884,17 @@ public sealed class LiveVerificationRunner
             bool ctrlLFocusedAddress = window.AddressBoxForVerification.FocusState != FocusState.Unfocused ||
                                        ReferenceEquals(Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(window.Content?.XamlRoot), window.AddressBoxForVerification);
 
+            // Verify ToolTip popups do NOT block shortcuts in HasInteractiveOpenPopup
+            var prevTip = ToolTipService.GetToolTip(window.AddressBoxForVerification);
+            var tt = new ToolTip { Content = "Tip test", PlacementTarget = window.AddressBoxForVerification };
+            ToolTipService.SetToolTip(window.AddressBoxForVerification, tt);
+            tt.IsOpen = true;
+            await Task.Delay(80);
+            bool tooltipDoesNotBlockShortcuts = !window.HasInteractiveOpenPopupForVerification();
+            tt.IsOpen = false;
+            ToolTipService.SetToolTip(window.AddressBoxForVerification, prevTip);
+            await Task.Delay(50);
+
             // Multi-window Ctrl+W closes only win2 while primary remains open
             win2 = createNormalWindow();
             win2.Activate();
@@ -2876,10 +2918,10 @@ public sealed class LiveVerificationRunner
                 Browser.Core.Navigation.CtrlWAction.CloseApplicationWithOptionalConfirm;
 
             bool kbdCtrlWOk = ctrlWMultiTabClosedOne && ctrlWMultiWinClosedOnlyWin2 && ctrlWPrivateClosed && ctrlWLastNormalExitsPolicy && editingSafe;
-            bool kbdNavOk = ctrlShiftTReopened && ctrlTabCycleOk && ctrlLFocusedAddress;
+            bool kbdNavOk = ctrlShiftTReopened && ctrlTabCycleOk && ctrlLFocusedAddress && tooltipDoesNotBlockShortcuts;
             if (!kbdCtrlWOk || !kbdNavOk)
             {
-                notes.Add($"Kbd: wMulti={ctrlWMultiTabClosedOne}, wWin2={ctrlWMultiWinClosedOnlyWin2}, wPriv={ctrlWPrivateClosed}, wLast={ctrlWLastNormalExitsPolicy}, edit={editingSafe}, shiftT={ctrlShiftTReopened}, tab={ctrlTabCycleOk}, ctrlL={ctrlLFocusedAddress}");
+                notes.Add($"Kbd: wMulti={ctrlWMultiTabClosedOne}, wWin2={ctrlWMultiWinClosedOnlyWin2}, wPriv={ctrlWPrivateClosed}, wLast={ctrlWLastNormalExitsPolicy}, edit={editingSafe}, shiftT={ctrlShiftTReopened}, tab={ctrlTabCycleOk}, ctrlL={ctrlLFocusedAddress}, tipOk={tooltipDoesNotBlockShortcuts}");
             }
 
             // 5. LAYOUT BOUNDS: real rendered dialogs with 180-char URLs at 100%(560), 150%(420), 200%(340) narrow widths
@@ -2922,11 +2964,57 @@ public sealed class LiveVerificationRunner
             bool privNarrowOk = await window.MeasureDialogForVerificationAsync(
                 new PrivacyDialog(settings, settingsStore, filterEngine, filterUpdater, adBlockStore, permissionStore, privacyService, null, null, 0),
                 360, CheckDialogActionButtonsFit);
-            bool settingsNarrowOk = await window.MeasureDialogForVerificationAsync(
-                new SettingsDialog(settings), 380, d => d.ActualWidth > 0 && d.ActualWidth <= 400);
+            var settingsWin = window.CreateSettingsWindowForVerification("general");
+            settingsWin.Activate();
+            await Task.Delay(250);
+            bool settingsWindowOk = false;
+            try
+            {
+                if (settingsWin.Content is FrameworkElement swRoot)
+                {
+                    bool allSectionsFit = true;
+                    foreach (var sec in new[] { "general", "appearance", "tabs", "search", "privacy", "downloads", "extensions", "keyboard", "updates" })
+                    {
+                        settingsWin.SelectSection(sec, animate: false);
+                        await Task.Delay(60);
+                        double winW = swRoot.ActualWidth;
+                        var controls = FindDescendants<Control>(swRoot).Where(c =>
+                            c.Visibility == Visibility.Visible && c.ActualWidth > 0 && c.ActualHeight > 0);
+                        foreach (var ctrl in controls)
+                        {
+                            var pt = ctrl.TransformToVisual(swRoot).TransformPoint(new Windows.Foundation.Point(0, 0));
+                            if (pt.X < -2 || pt.X + ctrl.ActualWidth > winW + 2)
+                            {
+                                allSectionsFit = false;
+                                break;
+                            }
+                        }
+                        if (!allSectionsFit) break;
+                    }
+                    var searchBox = FindDescendants<TextBox>(swRoot).FirstOrDefault(tb => tb.Name == "SettingsSearchBox");
+                    bool searchFilterWorks = false;
+                    if (searchBox is not null)
+                    {
+                        searchBox.Text = "hover";
+                        await Task.Delay(60);
+                        var appearancePanel = FindDescendants<StackPanel>(swRoot).FirstOrDefault(sp => sp.Name == "PanelAppearance");
+                        searchFilterWorks = appearancePanel?.Visibility == Visibility.Visible;
+                        searchBox.Text = string.Empty;
+                        await Task.Delay(40);
+                    }
+                    settingsWin.ApplyTheme(Browser.Core.Core.AppThemeMode.Nord);
+                    settingsWin.ApplyTheme(Browser.Core.Core.AppThemeMode.Paper);
+                    settingsWin.ApplyTheme(settings.Theme);
+                    settingsWindowOk = swRoot.ActualWidth >= 700 && allSectionsFit && searchFilterWorks;
+                }
+            }
+            finally
+            {
+                settingsWin.Close();
+            }
 
-            bool layoutOk = lib100 && lib150 && lib200 && privNarrowOk && settingsNarrowOk;
-            if (!layoutOk) notes.Add($"Layout: l100={lib100}, l150={lib150}, l200={lib200}, priv={privNarrowOk}, set={settingsNarrowOk}");
+            bool layoutOk = lib100 && lib150 && lib200 && privNarrowOk && settingsWindowOk;
+            if (!layoutOk) notes.Add($"Layout: l100={lib100}, l150={lib150}, l200={lib200}, priv={privNarrowOk}, setWin={settingsWindowOk}");
 
             // 6. EXTENSIONS: manifest inspect -> AddBrowserExtensionAsync -> enable -> disable -> enable -> leave persisted for restart Phase 2
             extDir = Path.Combine(Path.GetTempPath(), $"mew_test_ext_{Environment.ProcessId}");
