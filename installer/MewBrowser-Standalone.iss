@@ -1,5 +1,5 @@
 #define MyAppName "Mew Browser"
-#define MyAppVersion "1.4.6"
+#define MyAppVersion "1.4.7"
 #define MyAppPublisher "Mew Project"
 #define MyAppExeName "MewBrowser.exe"
 #define PublishDir "..\artifacts\publish\standalone-win-x64"

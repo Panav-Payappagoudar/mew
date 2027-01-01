@@ -46,6 +46,7 @@ public sealed class WebView2TabHost : IDisposable
     private readonly Func<bool> _touchpadGesturesEnabledProvider;
     private readonly ILogger<WebView2TabHost> _logger;
     private readonly SemaphoreSlim _initLock = new(1, 1);
+    private readonly string _keyBridgeNonce = Guid.NewGuid().ToString("N");
 
     private WebView2? _webView;
     private IDisposable? _blockerAttachment;
@@ -140,6 +141,9 @@ public sealed class WebView2TabHost : IDisposable
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetKeyState")]
     private static extern short NativeGetKeyState(int nVirtKey);
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetAsyncKeyState")]
+    private static extern short NativeGetAsyncKeyState(int nVirtKey);
+
     public WebView2 EnsureControlCreated()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -174,17 +178,17 @@ public sealed class WebView2TabHost : IDisposable
         OnWebViewPreviewKeyDown(sender, e);
     }
 
+    private static bool IsModifierPressed(int nativeVk, VirtualKey xamlVk)
+        => (NativeGetAsyncKeyState(nativeVk) & 0x8000) != 0 ||
+           (NativeGetKeyState(nativeVk) & 0x8000) != 0 ||
+           Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(xamlVk)
+               .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
     private void OnWebViewPreviewKeyDown(object sender, KeyRoutedEventArgs e)
     {
-        var ctrl = (NativeGetKeyState(0x11 /* VK_CONTROL */) & 0x8000) != 0 ||
-                   Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
-                       .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        var shift = (NativeGetKeyState(0x10 /* VK_SHIFT */) & 0x8000) != 0 ||
-                    Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
-                        .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
-        var alt = (NativeGetKeyState(0x12 /* VK_MENU */) & 0x8000) != 0 ||
-                  Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
-                      .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        var ctrl = IsModifierPressed(0x11 /* VK_CONTROL */, VirtualKey.Control);
+        var shift = IsModifierPressed(0x10 /* VK_SHIFT */, VirtualKey.Shift);
+        var alt = IsModifierPressed(0x12 /* VK_MENU */, VirtualKey.Menu);
 
         var modifiers = ShortcutModifiers.None;
         if (ctrl) modifiers |= ShortcutModifiers.Control;
@@ -302,18 +306,39 @@ public sealed class WebView2TabHost : IDisposable
                     BlockedCountChanged?.Invoke(this, BlockedRequestCount);
                 });
 
-            // Lightweight form-input + editable-focus tracking (zero polling) so background suspension protects unsaved input
-            // and web editors receive formatting shortcuts like Ctrl+B
+            // Trusted per-frame shortcut bridge (runs in top document + subframes) + form/gesture tracking
             await core.AddScriptToExecuteOnDocumentCreatedAsync(
-                """
+                $$"""
                 (() => {
+                    const isEditable = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+                    if (!window.__mewKeyHooked) {
+                        window.__mewKeyHooked = true;
+                        const __mewKeyNonce = '{{_keyBridgeNonce}}';
+                        const __fnKeys = new Set([27, 113, 114, 116, 117, 122, 123, 166, 167]);
+                        const __preventSet = new Set(['1:9','3:9','1:33','1:34','1:84','3:84','1:87','3:87','1:78','3:78','1:82','3:82','1:76','4:68','1:75','1:69','1:70','1:68','3:79','3:66','1:72','1:74','1:80','1:83','1:79','3:46','1:220','5:82','3:80','1:85','1:188','1:187','3:187','1:107','1:189','1:109','1:48','1:96','1:49','1:50','1:51','1:52','1:53','1:54','1:55','1:56','1:57','0:116','1:116','0:122','0:123','3:73','4:37','4:39','4:36']);
+                        window.addEventListener('keydown', (e) => {
+                            if (!e.isTrusted) return;
+                            const vk = e.keyCode || 0;
+                            if (!vk || vk === 16 || vk === 17 || vk === 18 || vk === 91 || vk === 92) return;
+                            const mods = (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0);
+                            if (mods === 0 && !__fnKeys.has(vk)) return;
+                            if (mods === 1 && (vk === 65 || vk === 67 || vk === 86 || vk === 88 || vk === 89 || vk === 90)) return;
+                            const ed = isEditable(e.target) || isEditable(document.activeElement);
+                            if (ed && mods === 1 && vk === 66) return;
+                            if (__preventSet.has(mods + ':' + vk)) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                            }
+                            try { window.chrome?.webview?.postMessage('mew:key:' + __mewKeyNonce + ':' + vk + ':' + mods + ':' + (ed ? '1' : '0')); } catch {}
+                        }, { capture: true, passive: false });
+                    }
+
                     let isSameOriginTop = false;
                     try { isSameOriginTop = window.top === window.self || window.top.location.origin === window.location.origin; } catch { isSameOriginTop = false; }
                     if (!isSameOriginTop || window.__mewDirtyHooked) return;
                     window.__mewDirtyHooked = true;
                     let dirtySent = false;
                     let editSent = false;
-                    const isEditable = (el) => !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
                     const notify = (flag) => {
                         if (dirtySent === flag) return;
                         dirtySent = flag;
@@ -1241,6 +1266,29 @@ public sealed class WebView2TabHost : IDisposable
         try
         {
             var msg = args.TryGetWebMessageAsString();
+            if (SecurityNavigationPolicy.TryParseSignedKeyBridgeMessage(msg, _keyBridgeNonce, out int vk, out var mods, out bool frameEditable))
+            {
+                _isEditableFocused = frameEditable;
+                if (vk == (int)VirtualKey.Escape)
+                {
+                    if (_shouldInterceptEscapeProvider())
+                    {
+                        ShellShortcutPressed?.Invoke(this, VirtualKey.Escape, mods);
+                    }
+                    return;
+                }
+                if (ShortcutRegistry.ShouldInterceptInWebView(
+                        vk,
+                        mods,
+                        frameEditable,
+                        _paletteShortcutProvider(),
+                        _customShortcutsProvider()))
+                {
+                    ShellShortcutPressed?.Invoke(this, (VirtualKey)vk, mods);
+                }
+                return;
+            }
+
             if (!SecurityNavigationPolicy.IsAllowedTopLevelWebMessage(sender.Source, args.Source, msg))
             {
                 return;

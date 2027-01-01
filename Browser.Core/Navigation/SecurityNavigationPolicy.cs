@@ -80,5 +80,41 @@ public static class SecurityNavigationPolicy
                string.Equals(topOrigin, msgOrigin, StringComparison.OrdinalIgnoreCase);
     }
 
+    public static bool TryParseSignedKeyBridgeMessage(
+        string? payload,
+        string expectedNonce,
+        out int virtualKey,
+        out ShortcutModifiers modifiers,
+        out bool isEditableFocused)
+    {
+        virtualKey = 0;
+        modifiers = ShortcutModifiers.None;
+        isEditableFocused = false;
+
+        if (string.IsNullOrWhiteSpace(payload) ||
+            string.IsNullOrWhiteSpace(expectedNonce) ||
+            !payload.StartsWith("mew:key:", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        // Format: mew:key:<nonce>:<vk>:<modsMask>:<0|1>
+        var parts = payload.Split(':');
+        if (parts.Length != 6 ||
+            !string.Equals(parts[2], expectedNonce, StringComparison.Ordinal) ||
+            !int.TryParse(parts[3], out int vk) ||
+            vk <= 0 || vk > 255 ||
+            !int.TryParse(parts[4], out int modMask) ||
+            modMask < 0 || modMask > 7)
+        {
+            return false;
+        }
+
+        virtualKey = vk;
+        modifiers = (ShortcutModifiers)modMask;
+        isEditableFocused = parts[5] == "1";
+        return true;
+    }
+
     public static bool ShouldReadPersistedSitePermission(bool isPrivateWindow) => !isPrivateWindow;
 }

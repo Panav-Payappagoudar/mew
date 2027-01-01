@@ -744,24 +744,27 @@ public sealed partial class MainWindow : Window
     [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetKeyState")]
     private static extern short NativeGetKeyState(int nVirtKey);
 
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "GetAsyncKeyState")]
+    private static extern short NativeGetAsyncKeyState(int nVirtKey);
+
+    private static bool IsModifierDown(int nativeVk, VirtualKey xamlVk)
+        => (NativeGetAsyncKeyState(nativeVk) & 0x8000) != 0 ||
+           (NativeGetKeyState(nativeVk) & 0x8000) != 0 ||
+           InputKeyboardSource.GetKeyStateForCurrentThread(xamlVk)
+               .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+
     private static ShortcutModifiers GetCurrentModifiers()
     {
         var mods = ShortcutModifiers.None;
-        if ((NativeGetKeyState(0x11 /* VK_CONTROL */) & 0x8000) != 0 ||
-            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control)
-                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        if (IsModifierDown(0x11 /* VK_CONTROL */, VirtualKey.Control))
         {
             mods |= ShortcutModifiers.Control;
         }
-        if ((NativeGetKeyState(0x10 /* VK_SHIFT */) & 0x8000) != 0 ||
-            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
-                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        if (IsModifierDown(0x10 /* VK_SHIFT */, VirtualKey.Shift))
         {
             mods |= ShortcutModifiers.Shift;
         }
-        if ((NativeGetKeyState(0x12 /* VK_MENU */) & 0x8000) != 0 ||
-            InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Menu)
-                .HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+        if (IsModifierDown(0x12 /* VK_MENU */, VirtualKey.Menu))
         {
             mods |= ShortcutModifiers.Alt;
         }
@@ -803,6 +806,13 @@ public sealed partial class MainWindow : Window
             if (focused is TextBox or PasswordBox or RichEditBox)
             {
                 return ShortcutFocusContext.ShellTextInput;
+            }
+            if ((focused is WebView2 || focused is null) &&
+                ViewModel.FocusedTargetTab is { } focusedTab &&
+                _tabHosts.TryGetValue(focusedTab.Id, out var focusedHost) &&
+                focusedHost.IsEditableFocused)
+            {
+                return ShortcutFocusContext.WebPageEditable;
             }
         }
 
@@ -2728,10 +2738,24 @@ public sealed partial class MainWindow : Window
 
     private void StartPageOverlay_PointerPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (e.OriginalSource is FrameworkElement fe && ReferenceEquals(fe, StartPageOverlay))
+        if (e.OriginalSource is DependencyObject dep &&
+            !IsDescendantOfButtonOrEditable(dep))
         {
             StartSearchBox.Focus(FocusState.Programmatic);
         }
+    }
+
+    private static bool IsDescendantOfButtonOrEditable(DependencyObject? dep)
+    {
+        while (dep is not null)
+        {
+            if (dep is Button or TextBox or GridViewItem)
+            {
+                return true;
+            }
+            dep = VisualTreeHelper.GetParent(dep);
+        }
+        return false;
     }
 
     private void RootGrid_PointerPressed(object sender, PointerRoutedEventArgs e)
