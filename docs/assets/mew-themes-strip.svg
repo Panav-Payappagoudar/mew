@@ -1,23 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 190" width="920" height="190" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 200" width="920" height="200" fill="none">
   <defs>
     <style>
       .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
       .mono { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; }
       @keyframes shimmer {
-        0%, 100% { opacity: 0.78; }
-        50%      { opacity: 1; }
+        0%, 100% { opacity: 0.78; transform: translateY(0px); }
+        50%      { opacity: 1;    transform: translateY(-2px); }
+      }
+      @keyframes selectorHop {
+        0%, 11%   { transform: translateX(0px); }
+        12.5%,23% { transform: translateX(97px); }
+        25%, 36%  { transform: translateX(194px); }
+        37.5%,48% { transform: translateX(291px); }
+        50%, 61%  { transform: translateX(388px); }
+        62.5%,73% { transform: translateX(485px); }
+        75%, 86%  { transform: translateX(582px); }
+        87.5%,98% { transform: translateX(679px); }
+        100%      { transform: translateX(0px); }
       }
       .swatch { animation: shimmer 4.2s ease-in-out infinite; }
+      .ringHop { animation: selectorHop 12s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
     </style>
   </defs>
 
-  <rect width="920" height="190" rx="14" fill="#111316" stroke="#262B35" stroke-width="1.2"/>
+  <rect width="920" height="200" rx="14" fill="#111316" stroke="#262B35" stroke-width="1.2"/>
   <text x="28" y="34" class="sans" font-size="14" font-weight="600" fill="#ECEFF4">9 Real-Time Native Themes · Zero Restart Required</text>
   <text x="28" y="52" class="mono" font-size="10.5" fill="#939BA8">Syncs WinUI 3 chrome, sidebar, dialogs, and prefers-color-scheme across open windows</text>
 
-  <!-- 9 Swatch Cards -->
-  <g transform="translate(28, 70)">
-    <!-- 1. Charcoal Dark -->
+  <g transform="translate(28, 74)">
+    <!-- Animated active ring stepping cleanly across themes -->
+    <rect x="-2" y="-2" width="94" height="98" rx="11" stroke="#5B8AF0" stroke-width="1.8" class="ringHop"/>
+
     <g class="swatch" style="animation-delay:0s">
       <rect x="0" y="0" width="90" height="94" rx="9" fill="#15171B" stroke="#2A303C"/>
       <rect x="8" y="8" width="74" height="38" rx="6" fill="#111316"/>
@@ -26,7 +39,6 @@
       <text x="9" y="65" class="sans" font-size="10.5" font-weight="600" fill="#ECEFF4">Charcoal</text>
       <text x="9" y="80" class="mono" font-size="9" fill="#636A78">#111316</text>
     </g>
-    <!-- 2. Obsidian OLED -->
     <g transform="translate(97, 0)" class="swatch" style="animation-delay:0.25s">
       <rect x="0" y="0" width="90" height="94" rx="9" fill="#0D0F14" stroke="#222938"/>
       <rect x="8" y="8" width="74" height="38" rx="6" fill="#08090C"/>
@@ -35,7 +47,6 @@
       <text x="9" y="65" class="sans" font-size="10.5" font-weight="600" fill="#F3F6FC">Obsidian</text>
       <text x="9" y="80" class="mono" font-size="9" fill="#5B6478">#08090C</text>
     </g>
-    <!-- 3. Nord Arctic -->
     <g transform="translate(194, 0)" class="swatch" style="animation-delay:0.5s">
       <rect x="0" y="0" width="90" height="94" rx="9" fill="#2E3440" stroke="#465063"/>
       <rect x="8" y="8" width="74" height="38" rx="6" fill="#242933"/>
@@ -44,7 +55,6 @@
       <text x="9" y="65" class="sans" font-size="10.5" font-weight="600" fill="#ECEFF4">Nord</text>
       <text x="9" y="80" class="mono" font-size="9" fill="#7B869B">#242933</text>
     </g>
-    <!-- 4. Rosé Pine -->
     <g transform="translate(291, 0)" class="swatch" style="animation-delay:0.75s">
       <rect x="0" y="0" width="90" height="94" rx="9" fill="#1F1D2E" stroke="#36314D"/>
       <rect x="8" y="8" width="74" height="38" rx="6" fill="#191724"/>
@@ -53,7 +63,6 @@
       <text x="9" y="65" class="sans" font-size="10.5" font-weight="600" fill="#E0DEF4">Rosé Pine</text>
       <text x="9" y="80" class="mono" font-size="9" fill="#6E6A86">#191724</text>
     </g>
-    <!-- 5. Espresso Mocha -->
     <g transform="translate(388, 0)" class="swatch" style="animation-delay:1s">
       <rect x="0" y="0" width="90" height="94" rx="9" fill="#1E1916" stroke="#3A312B"/>
       <rect x="8" y="8" width="74" height="38" rx="6" fill="#161311"/>
@@ -62,7 +71,6 @@
       <text x="9" y="65" class="sans" font-size="10.5" font-weight="600" fill="#F2E9E1">Mocha</text>
       <text x="9" y="80" class="mono" font-size="9" fill="#72655B">#161311</text>
     </g>
-    <!-- 6. Botanical Forest -->
     <g transform="translate(485, 0)" class="swatch" style="animation-delay:1.25s">
       <rect x="0" y="0" width="90" height="94" rx="9" fill="#15201B" stroke="#2B4036"/>
       <rect x="8" y="8" width="74" height="38" rx="6" fill="#101815"/>
@@ -71,7 +79,6 @@
       <text x="9" y="65" class="sans" font-size="10.5" font-weight="600" fill="#EAF3EE">Forest</text>
       <text x="9" y="80" class="mono" font-size="9" fill="#5F786E">#101815</text>
     </g>
-    <!-- 7. Daylight Crisp -->
     <g transform="translate(582, 0)" class="swatch" style="animation-delay:1.5s">
       <rect x="0" y="0" width="90" height="94" rx="9" fill="#EFF1F5" stroke="#DCE1EA"/>
       <rect x="8" y="8" width="74" height="38" rx="6" fill="#F6F7F9"/>
@@ -80,7 +87,6 @@
       <text x="9" y="65" class="sans" font-size="10.5" font-weight="600" fill="#181A1F">Daylight</text>
       <text x="9" y="80" class="mono" font-size="9" fill="#59606E">#F6F7F9</text>
     </g>
-    <!-- 8. Warm Paper -->
     <g transform="translate(679, 0)" class="swatch" style="animation-delay:1.75s">
       <rect x="0" y="0" width="90" height="94" rx="9" fill="#EDE6D8" stroke="#DDD4C2"/>
       <rect x="8" y="8" width="74" height="38" rx="6" fill="#F6F1E7"/>
@@ -89,7 +95,6 @@
       <text x="9" y="65" class="sans" font-size="10.5" font-weight="600" fill="#24211C">Paper</text>
       <text x="9" y="80" class="mono" font-size="9" fill="#665E52">#F6F1E7</text>
     </g>
-    <!-- 9. Follow Windows -->
     <g transform="translate(776, 0)" class="swatch" style="animation-delay:2s">
       <rect x="0" y="0" width="88" height="94" rx="9" fill="#181B22" stroke="#2D3442"/>
       <path d="M8 14 A6 6 0 0 1 14 8 L45 8 L45 46 L14 46 A6 6 0 0 1 8 40 Z" fill="#111316"/>

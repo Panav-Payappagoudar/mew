@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 18" width="920" height="18" fill="none">
+  <defs>
+    <linearGradient id="divSweep" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="transparent"/>
+      <stop offset="50%" stop-color="#5B8AF0"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </linearGradient>
+    <style>
+      @keyframes slideAcross {
+        0%   { transform: translateX(-220px); opacity: 0; }
+        30%  { opacity: 0.9; }
+        70%  { opacity: 0.9; }
+        100% { transform: translateX(920px); opacity: 0; }
+      }
+      .glowPulse { animation: slideAcross 4.2s ease-in-out infinite; }
+    </style>
+  </defs>
+  <line x1="20" y1="9" x2="900" y2="9" stroke="#232833" stroke-width="1"/>
+  <rect x="0" y="8" width="180" height="2" rx="1" fill="url(#divSweep)" class="glowPulse"/>
+</svg>

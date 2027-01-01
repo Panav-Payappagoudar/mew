@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 190" width="920" height="190" fill="none">
+  <defs>
+    <linearGradient id="hdrBg" x1="0" y1="0" x2="920" y2="190" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B0E14"/>
+      <stop offset="50%" stop-color="#11141B"/>
+      <stop offset="100%" stop-color="#0C1017"/>
+    </linearGradient>
+    <linearGradient id="titleGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ECEFF4"/>
+      <stop offset="50%" stop-color="#9BB8FF"/>
+      <stop offset="100%" stop-color="#5EC29A"/>
+    </linearGradient>
+    <linearGradient id="sweepGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="transparent"/>
+      <stop offset="50%" stop-color="#5B8AF0"/>
+      <stop offset="100%" stop-color="transparent"/>
+    </linearGradient>
+    <style>
+      .sans { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+      .mono { font-family: ui-monospace, 'Cascadia Code', Consolas, monospace; }
+      @keyframes orbDrift {
+        0%, 100% { transform: translate(0px, 0px); opacity: 0.08; }
+        50%      { transform: translate(18px, -10px); opacity: 0.14; }
+      }
+      @keyframes lineSweep {
+        0%   { transform: translateX(-320px); opacity: 0; }
+        35%  { opacity: 0.85; }
+        65%  { opacity: 0.85; }
+        100% { transform: translateX(920px); opacity: 0; }
+      }
+      @keyframes pillFloat {
+        0%, 100% { transform: translateY(0px); }
+        50%      { transform: translateY(-3px); }
+      }
+      .orb1 { animation: orbDrift 7s ease-in-out infinite; }
+      .orb2 { animation: orbDrift 9s ease-in-out infinite reverse; }
+      .sweep { animation: lineSweep 4.8s ease-in-out infinite; }
+      .p1 { animation: pillFloat 3.6s ease-in-out infinite; }
+      .p2 { animation: pillFloat 3.6s ease-in-out 0.6s infinite; }
+      .p3 { animation: pillFloat 3.6s ease-in-out 1.2s infinite; }
+      .p4 { animation: pillFloat 3.6s ease-in-out 1.8s infinite; }
+    </style>
+  </defs>
+
+  <rect width="920" height="190" rx="16" fill="url(#hdrBg)" stroke="#232834" stroke-width="1.2"/>
+
+  <!-- Subtle drifting ambient glow -->
+  <circle cx="220" cy="40" r="140" fill="#5B8AF0" class="orb1"/>
+  <circle cx="710" cy="160" r="150" fill="#5EC29A" class="orb2"/>
+
+  <!-- Main Heading -->
+  <text x="460" y="64" text-anchor="middle" class="sans" font-size="38" font-weight="800" fill="url(#titleGrad)" letter-spacing="-0.5">Mew Browser</text>
+  <text x="460" y="96" text-anchor="middle" class="sans" font-size="16" font-weight="500" fill="#B8C2D1">Every tab shouldn't cost 300 MB. Native WinUI 3 browsing built to sip RAM.</text>
+
+  <!-- Animated underline sweep -->
+  <rect x="200" y="112" width="520" height="1.5" rx="1" fill="#232834"/>
+  <rect x="0" y="111.5" width="240" height="2.5" rx="1.5" fill="url(#sweepGrad)" class="sweep"/>
+
+  <!-- Floating spec pills -->
+  <g transform="translate(136, 132)">
+    <g class="p1">
+      <rect x="0" y="0" width="150" height="32" rx="8" fill="#151B26" stroke="#28354A"/>
+      <circle cx="16" cy="16" r="3.5" fill="#5EC29A"/>
+      <text x="27" y="20" class="mono" font-size="11" fill="#ECEFF4">-76.3% Blank RAM</text>
+    </g>
+    <g transform="translate(164, 0)" class="p2">
+      <rect x="0" y="0" width="156" height="32" rx="8" fill="#151B26" stroke="#28354A"/>
+      <circle cx="16" cy="16" r="3.5" fill="#5B8AF0"/>
+      <text x="27" y="20" class="mono" font-size="11" fill="#ECEFF4">0 MB Unloaded Tab</text>
+    </g>
+    <g transform="translate(334, 0)" class="p3">
+      <rect x="0" y="0" width="144" height="32" rx="8" fill="#151B26" stroke="#28354A"/>
+      <circle cx="16" cy="16" r="3.5" fill="#E5A96D"/>
+      <text x="27" y="20" class="mono" font-size="11" fill="#ECEFF4">0.47% Idle CPU</text>
+    </g>
+    <g transform="translate(492, 0)" class="p4">
+      <rect x="0" y="0" width="156" height="32" rx="8" fill="#151B26" stroke="#28354A"/>
+      <circle cx="16" cy="16" r="3.5" fill="#C4A7E7"/>
+      <text x="27" y="20" class="mono" font-size="11" fill="#ECEFF4">9.48 ms Tab Switch</text>
+    </g>
+  </g>
+</svg>

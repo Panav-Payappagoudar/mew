@@ -2,29 +2,28 @@
 
 <br />
 
-<img src="Browser/Assets/Mew.png" width="104" alt="Mew Browser" />
+<img src="Browser/Assets/Mew.png" width="96" alt="Mew Browser Logo" />
 
-# Mew
+<br /><br />
 
-### Every tab shouldn't cost 300 MB.
-**A quiet, native WinUI 3 browser for Windows engineered around low RAM, zero bloat, and keyboard flow.**
+<img src="docs/assets/mew-header-banner.svg" width="900" alt="Mew Browser — Every tab shouldn't cost 300 MB. Native WinUI 3 browsing built to sip RAM." />
 
-<br />
+<br /><br />
 
 <a href="https://github.com/Panav-Payappagoudar/mew/releases/latest/download/MewBrowserSetup-Standalone-win-x64.exe">
   <img src="https://img.shields.io/badge/Download_Mew_for_Windows-Standalone_x64-5B8AF0?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Mew Browser Standalone Installer" />
 </a>
 &nbsp;
 <a href="#-measured-benchmarks">
-  <img src="https://img.shields.io/badge/See_RAM_Benchmarks-%E2%86%93-1C3B2F?style=for-the-badge" alt="See RAM Benchmarks" />
+  <img src="https://img.shields.io/badge/See_RAM_Benchmarks-5EC29A?style=for-the-badge" alt="See RAM Benchmarks" />
 </a>
 
 <br /><br />
 
-[![Release](https://img.shields.io/github/v/release/Panav-Payappagoudar/mew?label=Latest&color=2ea043&style=flat-square)](https://github.com/Panav-Payappagoudar/mew/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/Panav-Payappagoudar/mew?label=Release&color=2ea043&style=flat-square)](https://github.com/Panav-Payappagoudar/mew/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/Panav-Payappagoudar/mew/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Panav-Payappagoudar/mew/actions/workflows/ci.yml)
 [![Windows 10 / 11](https://img.shields.io/badge/Windows-10%20%26%2011%20(x64)-181B22?style=flat-square)](#-download)
-[![Memory](https://img.shields.io/badge/Blank_Tab_RAM--76%25_vs_Edge-5EC29A?style=flat-square)](#-measured-benchmarks)
+[![Idle CPU](https://img.shields.io/badge/Idle_CPU-0.47%25-E5A96D?style=flat-square)](#-measured-benchmarks)
 [![License: MIT](https://img.shields.io/badge/License-MIT-6e7681?style=flat-square)](LICENSE)
 
 <br />
@@ -33,36 +32,45 @@
 
 </div>
 
+<div align="center">
 <br />
+<img src="docs/assets/mew-divider.svg" width="900" alt="" />
+</div>
 
----
+## ⚡ Why Mew Sips RAM Instead of Devouring It
 
-## ⚡ Why Mew Uses Way Less RAM
+Every other "minimal" browser wraps Electron or ships a second 300 MB Chromium binary, wakes up every restored tab at launch, and leaves background updaters running.
 
-Most "lightweight" browsers bundle Electron or ship a full duplicate copy of Chromium, then eagerly spawn renderer processes for restored tabs and background updaters.
-
-**Mew takes a native-first architecture:** a thin **C# / WinUI 3** shell paired with lazy-initialized **Microsoft Edge WebView2** — only spawning browser processes when a tab is actually viewed.
+**Mew is native C# + WinUI 3** powered by lazy **Microsoft Edge WebView2** — full modern web compatibility with none of the redundant runtime overhead.
 
 <div align="center">
 
-<img src="docs/assets/mew-ram-architecture.svg" width="900" alt="Mew Low-RAM Architecture vs Typical Browsers" />
+<img src="docs/assets/mew-ram-architecture.svg" width="900" alt="Animated Comparison: Why Other Browsers Burn RAM vs Mew's Native WinUI 3 + Lazy WebView2 Architecture" />
 
 </div>
 
-- **`0 MB` Unloaded & Blank Tabs:** Start Pages and restored background tabs hold **zero** `msedgewebview2.exe` processes until you click them.
-- **Immediate Low-Memory Mode on Switch & Minimize:** Hidden background tabs (and minimized windows) automatically drop to `CoreWebView2MemoryUsageTargetLevel.Low` without breaking audio, active downloads, or losing page state.
-- **EcoQoS Background Suspension:** Idle tabs suspend and receive Windows EcoQoS execution-speed throttling (`SetProcessInformation`), while heavy excess background WebViews reclaim automatically.
-- **Stripped Background Bloat + Gentle Working-Set Trim:** Disables unused Chromium component updaters, sync, and domain-reliability services at launch, releases completed download COM wrappers, and trims freed host pages when tabs or windows close.
+<br />
 
----
+| What Happens | Other Chromium Browsers | Mew Browser |
+|---|---|---|
+| **Blank / Restored Tabs** | Spawns renderers up front | **`0 MB` / `0` engine processes** until you open the tab |
+| **Switching Away / Minimizing** | Keeps background tabs hot | Immediately drops to `Low` memory mode *(sparing audio & active downloads)* |
+| **Idle Background Tabs** | Competes for CPU & RAM | Auto-suspends with **Windows EcoQoS** + reclaims excess live views |
+| **Closing Heavy Tabs / Windows** | Holds memory across processes | Disposes WebView hosts + releases COM wrappers + gentle host trim |
+| **New Tab / Chrome Bloat** | News feeds, telemetry, shopping | **Zero telemetry**, zero feeds — only Quick Pins you add |
+
+<div align="center">
+<br />
+<img src="docs/assets/mew-divider.svg" width="900" alt="" />
+</div>
 
 ## 📊 Measured Benchmarks
 
-All numbers below are **real process-tree measurements** (native WinUI 3 shell + every `msedgewebview2.exe` Browser, Renderer, GPU, and Utility child process) measured on `Windows x64`, compared against a clean **Microsoft Edge** install running the identical Chromium `159.0.4402.78` engine (`--no-first-run`).
+Real process-tree measurements (native WinUI 3 shell + all `msedgewebview2.exe` child processes) on **Windows x64**, benchmarked against a clean **Microsoft Edge** install running the exact same Chromium `159.0.4402.78` engine (`--no-first-run`).
 
 <div align="center">
 
-<img src="docs/assets/mew-benchmarks.svg" width="900" alt="Mew Browser Animated Memory & Latency Benchmarks vs Microsoft Edge" />
+<img src="docs/assets/mew-benchmarks.svg" width="900" alt="Mew Browser Animated Memory & Performance Benchmarks vs Microsoft Edge" />
 
 </div>
 
@@ -75,77 +83,85 @@ All numbers below are **real process-tree measurements** (native WinUI 3 shell +
 
 <div align="center">
 
-| Latest `main` Build (`--ux-audit`) | Observed Measurement |
+| Latest `main` Build (`--ux-audit`) | Observed Result |
 |---|---|
-| **4 Active Heavy Sites** *(WinUI 3 Learn, MDN, GitHub, Wikipedia)* | **896.2 MB** Working Set *(trimmed down from 1,090.2 MB — **-17.8%**)* |
+| **4 Heavy Live Sites** *(WinUI 3 Learn, MDN, GitHub, Wikipedia)* | **896.2 MB** Working Set *(down from 1,090.2 MB — **-17.8%**)* |
 | **Post-Churn Recovery** *(back to 1 tab)* | **653.5 MB** Working Set / **399.9 MB** WebView2 Private |
 | **Tab Switch / Sidebar Toggle / Command Palette** | **9.48 ms** / **10.67 ms** / **15.99 ms** avg |
 | **Idle Process-Tree CPU** | **0.47%** |
 
 </div>
 
-> Full methodology & per-process breakdown: [docs/BENCHMARKS.md](docs/BENCHMARKS.md)
+> Full per-process methodology & tables: [docs/BENCHMARKS.md](docs/BENCHMARKS.md)
 
----
+<div align="center">
+<br />
+<img src="docs/assets/mew-divider.svg" width="900" alt="" />
+</div>
 
-## ✨ Built for Speed & Focus — Without the Clutter
-
-No shopping widgets, no news feeds, no telemetry, and no bloated dashboard New Tab pages.
+## ✨ Built for Flow — Without Reflow or Noise
 
 <div align="center">
 
-<img src="docs/assets/mew-features-showcase.svg" width="900" alt="Mew Features — Hover-Overlay Sidebar, Split View, Workspaces & Command Palette" />
+<img src="docs/assets/mew-features-showcase.svg" width="900" alt="Animated Feature Showcase: Hover-Overlay Sidebar, Split View, Zero-Overhead Spaces & Command Palette" />
 
 </div>
 
----
+<div align="center">
+<br />
+<img src="docs/assets/mew-divider.svg" width="900" alt="" />
+</div>
 
 ## 🎨 9 Real-Time Native Themes
 
-Switch palettes inside **Settings (`Ctrl+,`) → Appearance** — chrome, sidebar, flyouts, and web `prefers-color-scheme` update live with zero restart.
+Live-synced across WinUI 3 chrome, sidebars, dialogs, and web `prefers-color-scheme` with zero restart.
 
 <div align="center">
 
-<img src="docs/assets/mew-themes-strip.svg" width="900" alt="Mew Browser 9 Real-Time Themes" />
+<img src="docs/assets/mew-themes-strip.svg" width="900" alt="Animated Gallery of Mew Browser's 9 Real-Time Themes" />
 
 </div>
 
----
+<div align="center">
+<br />
+<img src="docs/assets/mew-divider.svg" width="900" alt="" />
+</div>
 
 ## ⬇️ Download
 
-> Works on **Windows 10 (Build 19041 / 2004+)** and **Windows 11 (`x64`)** — installs per-user with no admin rights required.
+> Runs on **Windows 10 (Build 19041 / 2004+)** and **Windows 11 (`x64`)** — per-user install, no admin rights required.
 
-### Recommended for Every Windows Laptop & PC
-👉 **[Download `MewBrowserSetup-Standalone-win-x64.exe`](https://github.com/Panav-Payappagoudar/mew/releases/latest/download/MewBrowserSetup-Standalone-win-x64.exe)**  
-Self-contained `.NET 10` + `Windows App Runtime 2.7.2` — zero manual runtime hunting.
+<div align="center">
 
-| Other Packages | Notes |
+### 👉 [Download `MewBrowserSetup-Standalone-win-x64.exe`](https://github.com/Panav-Payappagoudar/mew/releases/latest/download/MewBrowserSetup-Standalone-win-x64.exe)
+*Recommended for every Windows laptop & PC — bundles `.NET 10` & `Windows App Runtime 2.7.2` out of the box.*
+
+</div>
+
+| Other Options | When to Choose |
 |---|---|
-| [`MewBrowserSetup-win-x64.exe`](https://github.com/Panav-Payappagoudar/mew/releases/latest/download/MewBrowserSetup-win-x64.exe) | Smaller installer if `.NET 10 Desktop Runtime` & `Windows App Runtime 2.7.2` are already installed |
-| [`MewBrowser-win-x64.msix`](https://github.com/Panav-Payappagoudar/mew/releases/latest/download/MewBrowser-win-x64.msix) | MSIX package for testing (requires Developer Mode or local trusted cert until Authenticode-signed) |
+| [`MewBrowserSetup-win-x64.exe`](https://github.com/Panav-Payappagoudar/mew/releases/latest/download/MewBrowserSetup-win-x64.exe) | Smaller download if `.NET 10 Desktop Runtime` & `Windows App Runtime 2.7.2` are already installed |
+| [`MewBrowser-win-x64.msix`](https://github.com/Panav-Payappagoudar/mew/releases/latest/download/MewBrowser-win-x64.msix) | Testing MSIX packaging (requires Developer Mode or local trusted cert until Authenticode-signed) |
 
-> **First install note:** Until an Authenticode EV certificate is configured, Windows SmartScreen may ask you to click **More info → Run anyway**. Every release ships `SHA256SUMS.txt` and [GitHub Artifact Attestations](https://github.com/Panav-Payappagoudar/mew/attestations), and upgrades preserve your data in `%LOCALAPPDATA%\MewBrowser`.
+> **First launch note:** Until an Authenticode EV certificate is configured, Windows SmartScreen may ask you to click **More info → Run anyway**. Every release ships `SHA256SUMS.txt` and [GitHub Artifact Attestations](https://github.com/Panav-Payappagoudar/mew/attestations), and upgrades preserve your data in `%LOCALAPPDATA%\MewBrowser`.
 
 ---
 
 <details>
 <summary><b>🛠️ Architecture, Honest Scope, Build Instructions & Docs</b></summary>
 
-### Scope & Transparency
-- **Private & Local-First:** Zero telemetry, isolated Private Windows (`Ctrl+Shift+N`), built-in tracker blocking, and sanitized logs.
-- **Unpacked Extensions:** Supports local unpacked extensions (`manifest.json`) via WebView2; Chrome Web Store `.crx` direct installs and toolbar extension popups are not exposed by Evergreen WebView2.
-- **No Cloud Account / Password Vault:** Optional WebView2 autofill is supported; custom sync and credential vaults are intentionally omitted.
+### Scope & Privacy
+- **Local-First & Isolated:** Built-in tracker blocking, strict TLS validation, isolated Private Windows (`Ctrl+Shift+N`), zero telemetry, and sanitized logs.
+- **Unpacked Extensions:** Supports local unpacked `manifest.json` extensions via WebView2; direct Chrome Web Store (`.crx`) installs and toolbar extension popups are not exposed by Evergreen WebView2.
+- **No Cloud Account / Vault:** Optional WebView2 platform autofill is supported; custom sync and password vaults are intentionally omitted.
 
-### Stack & Local Build
-- **Shell:** C# · WinUI 3 (`Windows App SDK 2.7.2`) · `.NET 10` (`win-x64`) · SQLite WAL · Evergreen WebView2
+### Build from Source (`WinUI 3` · `.NET 10` · `SQLite`)
 
 ```powershell
 dotnet build Browser.sln -c Release -p:Platform=x64
 dotnet test Tests\Browser.Tests\Browser.Tests.csproj -c Release -p:Platform=x64 --no-build
 ```
 
-### Documentation
 [Architecture](docs/ARCHITECTURE.md) · [Benchmarks](docs/BENCHMARKS.md) · [User Guide](docs/USER_GUIDE.md) · [QA Matrix](docs/QA_MATRIX.md) · [Known Limitations](docs/KNOWN_LIMITATIONS.md) · [Privacy Policy](PRIVACY.md) · [Security Policy](SECURITY.md) · [MIT License](LICENSE)
 
 </details>
