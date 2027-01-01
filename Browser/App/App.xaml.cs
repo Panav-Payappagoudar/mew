@@ -618,6 +618,10 @@ public partial class App : Application
         {
             ShutdownApplicationResources();
         }
+        else
+        {
+            ProcessMemoryProfiler.ScheduleGentleHostTrim();
+        }
     }
 
     private MultiWindowSessionSnapshot? CollectMultiWindowSessionSnapshot()
@@ -702,6 +706,7 @@ public partial class App : Application
             catch { }
         }
 
+        try { Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools(); } catch { }
         try { _serviceProvider?.Dispose(); } catch { }
         _serviceProvider = null;
     }

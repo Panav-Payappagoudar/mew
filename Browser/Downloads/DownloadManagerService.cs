@@ -125,7 +125,9 @@ public sealed partial class DownloadItemViewModel : ObservableObject
                    (State is "Interrupted" or "Cancelled" or "Paused") &&
                    Uri.TryCreate(Url, UriKind.Absolute, out var uri) &&
                    uri.Scheme is "http" or "https";
-        ProgressPercent = TotalBytes > 0 ? Math.Clamp(ReceivedBytes * 100.0 / TotalBytes, 0, 100) : 0;
+        ProgressPercent = IsCompleted
+            ? 100
+            : (TotalBytes > 0 ? Math.Clamp(ReceivedBytes * 100.0 / TotalBytes, 0, 100) : 0);
 
         string speedSuffix = string.Empty;
         if (IsInProgress && _smoothedBytesPerSec > 1024)
@@ -227,156 +229,353 @@ public sealed class DownloadManagerService
             (privateOnly is null || d.IsPrivate == privateOnly.Value));
     }
 
+    private static readonly Dictionary<string, string> MimeExtensionMap = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["application/pdf"] = ".pdf",
+        ["application/zip"] = ".zip",
+        ["application/x-zip-compressed"] = ".zip",
+        ["application/gzip"] = ".gz",
+        ["application/x-msdownload"] = ".exe",
+        ["application/vnd.microsoft.portable-executable"] = ".exe",
+        ["application/x-msi"] = ".msi",
+        ["application/json"] = ".json",
+        ["text/plain"] = ".txt",
+        ["text/csv"] = ".csv",
+        ["text/html"] = ".html",
+        ["image/png"] = ".png",
+        ["image/jpeg"] = ".jpg",
+        ["image/webp"] = ".webp",
+        ["image/svg+xml"] = ".svg",
+        ["audio/mpeg"] = ".mp3",
+        ["video/mp4"] = ".mp4",
+        ["application/octet-stream"] = ".bin"
+    };
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+    private static IntPtr ResolveBestOwnerWindowHwnd(Func<IntPtr>? ownerHwndProvider)
+    {
+        try
+        {
+            if (ownerHwndProvider is not null)
+            {
+                var supplied = ownerHwndProvider();
+                if (supplied != IntPtr.Zero) return supplied;
+            }
+        }
+        catch
+        {
+        }
+
+        var active = NativeWin32WindowHelper.GetActiveWindow();
+        if (active != IntPtr.Zero)
+        {
+            var root = GetAncestor(active, 2 /* GA_ROOT */);
+            if (root != IntPtr.Zero) return root;
+            return active;
+        }
+
+        try
+        {
+            using var current = Process.GetCurrentProcess();
+            var fg = GetForegroundWindow();
+            if (fg != IntPtr.Zero)
+            {
+                var root = GetAncestor(fg, 2 /* GA_ROOT */);
+                if (root != IntPtr.Zero && root == current.MainWindowHandle)
+                {
+                    return root;
+                }
+            }
+            if (current.MainWindowHandle != IntPtr.Zero)
+            {
+                return current.MainWindowHandle;
+            }
+        }
+        catch
+        {
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private static string ResolveDownloadFileName(CoreWebView2DownloadStartingEventArgs args, CoreWebView2DownloadOperation op)
+    {
+        var rawFromResult = string.IsNullOrWhiteSpace(args.ResultFilePath)
+            ? null
+            : Path.GetFileName(args.ResultFilePath);
+
+        string candidate = !string.IsNullOrWhiteSpace(rawFromResult) ? rawFromResult : string.Empty;
+        if (string.IsNullOrWhiteSpace(candidate) &&
+            Uri.TryCreate(op.Uri, UriKind.Absolute, out var uri) &&
+            uri.Scheme is "http" or "https")
+        {
+            var lastSeg = uri.Segments.LastOrDefault()?.Trim('/');
+            if (!string.IsNullOrWhiteSpace(lastSeg))
+            {
+                candidate = Uri.UnescapeDataString(lastSeg);
+            }
+        }
+
+        var sanitized = SanitizeFileName(candidate);
+        if (string.IsNullOrWhiteSpace(Path.GetExtension(sanitized)) &&
+            !string.IsNullOrWhiteSpace(op.MimeType))
+        {
+            var mimeBase = op.MimeType.Split(';', 2)[0].Trim();
+            if (MimeExtensionMap.TryGetValue(mimeBase, out var ext) &&
+                sanitized.Equals("download", StringComparison.OrdinalIgnoreCase))
+            {
+                sanitized += ext;
+            }
+        }
+
+        // Guard against excessively long filenames hitting Windows MAX_PATH inside deep download directories
+        if (sanitized.Length > 120)
+        {
+            var ext = Path.GetExtension(sanitized);
+            int stemLen = Math.Max(12, 120 - ext.Length);
+            sanitized = Path.GetFileNameWithoutExtension(sanitized)[..stemLen].TrimEnd(' ', '.') + ext;
+        }
+
+        return sanitized;
+    }
+
     public async void HandleDownloadStarting(
         CoreWebView2DownloadStartingEventArgs args,
         DispatcherQueue dispatcher,
-        bool isPrivate)
+        bool isPrivate,
+        Func<IntPtr>? ownerHwndProvider = null)
     {
-        var op = args.DownloadOperation;
-        var targetDir = ResolveSafeDownloadDirectory();
-        var defaultFileName = SanitizeFileName(Path.GetFileName(args.ResultFilePath));
-
-        var uniquePath = GetUniquePath(targetDir, defaultFileName);
-
-        if (_settings.AskWhereToSaveDownloads && NativeWin32WindowHelper.GetActiveWindow() is var hwnd && hwnd != IntPtr.Zero)
+        CoreWebView2DownloadOperation? op = null;
+        try
         {
-            var deferral = args.GetDeferral();
-            var tcs = new System.Threading.Tasks.TaskCompletionSource<string?>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
-            dispatcher.TryEnqueue(async () =>
+            op = args.DownloadOperation;
+            var targetDir = ResolveSafeDownloadDirectory();
+            var defaultFileName = ResolveDownloadFileName(args, op);
+            var uniquePath = GetUniquePath(targetDir, defaultFileName);
+
+            var ownerHwnd = _settings.AskWhereToSaveDownloads
+                ? ResolveBestOwnerWindowHwnd(ownerHwndProvider)
+                : IntPtr.Zero;
+
+            if (_settings.AskWhereToSaveDownloads && ownerHwnd != IntPtr.Zero)
+            {
+                var deferral = args.GetDeferral();
+                bool deferralCompleted = false;
+                try
+                {
+                    var tcs = new System.Threading.Tasks.TaskCompletionSource<string?>(
+                        System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+
+                    bool enqueued = dispatcher.TryEnqueue(async () =>
+                    {
+                        try
+                        {
+                            var picker = new Windows.Storage.Pickers.FileSavePicker
+                            {
+                                SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads,
+                                SuggestedFileName = Path.GetFileNameWithoutExtension(defaultFileName)
+                            };
+                            var ext = Path.GetExtension(defaultFileName);
+                            if (!string.IsNullOrWhiteSpace(ext) && ext.Length > 1)
+                            {
+                                picker.FileTypeChoices.Add($"{ext.TrimStart('.').ToUpperInvariant()} File (*{ext})", [ext]);
+                                picker.DefaultFileExtension = ext;
+                            }
+                            else
+                            {
+                                picker.FileTypeChoices.Add("Common Files", [".bin", ".txt", ".pdf", ".zip"]);
+                            }
+                            WinRT.Interop.InitializeWithWindow.Initialize(picker, ownerHwnd);
+                            var picked = await picker.PickSaveFileAsync();
+                            tcs.TrySetResult(picked?.Path);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogWarning(ex, "FileSavePicker failed; falling back to default downloads folder");
+                            tcs.TrySetResult(uniquePath);
+                        }
+                    });
+
+                    if (!enqueued)
+                    {
+                        tcs.TrySetResult(uniquePath);
+                    }
+
+                    var chosenPath = await tcs.Task;
+                    if (string.IsNullOrWhiteSpace(chosenPath))
+                    {
+                        args.Cancel = true;
+                        args.Handled = true;
+                        deferral.Complete();
+                        deferralCompleted = true;
+                        return;
+                    }
+
+                    try
+                    {
+                        if (Path.GetDirectoryName(chosenPath) is { Length: > 0 } chosenDir)
+                        {
+                            Directory.CreateDirectory(chosenDir);
+                        }
+                        uniquePath = chosenPath;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogWarning(ex, "Chosen download path directory unavailable; using default downloads folder");
+                    }
+
+                    args.ResultFilePath = uniquePath;
+                    args.Handled = true;
+                    deferral.Complete();
+                    deferralCompleted = true;
+                }
+                finally
+                {
+                    if (!deferralCompleted)
+                    {
+                        try { deferral.Complete(); } catch { }
+                    }
+                }
+            }
+            else
+            {
+                args.ResultFilePath = uniquePath;
+                args.Handled = true;
+            }
+
+            var vm = new DownloadItemViewModel(
+                Guid.NewGuid(),
+                op.Uri,
+                Path.GetFileName(uniquePath),
+                uniquePath,
+                op.TotalBytesToReceive > 0 ? op.TotalBytesToReceive : 0,
+                op.BytesReceived,
+                "InProgress",
+                DateTimeOffset.UtcNow,
+                isPrivate)
+            {
+                Operation = op
+            };
+
+            if (!isPrivate)
+            {
+                try { _store.Upsert(vm.ToRecord()); }
+                catch (Exception ex) { _logger.LogWarning(ex, "Failed persisting initial download record"); }
+            }
+
+            dispatcher.TryEnqueue(() =>
+            {
+                Downloads.Insert(0, vm);
+                DownloadStarted?.Invoke(vm);
+                if (op.State != CoreWebView2DownloadState.InProgress)
+                {
+                    SyncOperationStateToVm(op, vm, isPrivate);
+                }
+            });
+
+            op.BytesReceivedChanged += (_, _) =>
+            {
+                dispatcher.TryEnqueue(() =>
+                {
+                    vm.TotalBytes = op.TotalBytesToReceive > 0 ? op.TotalBytesToReceive : 0;
+                    vm.ReceivedBytes = op.BytesReceived;
+                    vm.UpdateSpeedSample(op.BytesReceived);
+                    vm.RefreshLabels();
+                });
+            };
+
+            op.StateChanged += (_, _) =>
+            {
+                dispatcher.TryEnqueue(() => SyncOperationStateToVm(op, vm, isPrivate));
+            };
+
+            _logger.LogInformation(
+                "Download started: Id={DownloadId}, Source={Source}, Type={FileType}, Private={IsPrivate}",
+                vm.Id,
+                LogSanitizer.SanitizeUrlForLog(vm.Url, isPrivate),
+                LogSanitizer.SanitizeFileExtensionForLog(vm.FileName, isPrivate),
+                isPrivate);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "HandleDownloadStarting failed unexpectedly (Private={IsPrivate})", isPrivate);
+            if (op is not null && string.IsNullOrWhiteSpace(args.ResultFilePath))
             {
                 try
                 {
-                    var picker = new Windows.Storage.Pickers.FileSavePicker
-                    {
-                        SuggestedStartLocation = Windows.Storage.Pickers.PickerLocationId.Downloads,
-                        SuggestedFileName = Path.GetFileNameWithoutExtension(defaultFileName)
-                    };
-                    var ext = Path.GetExtension(defaultFileName);
-                    if (!string.IsNullOrWhiteSpace(ext))
-                    {
-                        picker.FileTypeChoices.Add($"File (*{ext})", [ext]);
-                    }
-                    else
-                    {
-                        picker.FileTypeChoices.Add("All Files", ["."]);
-                    }
-                    WinRT.Interop.InitializeWithWindow.Initialize(picker, hwnd);
-                    var picked = await picker.PickSaveFileAsync();
-                    tcs.TrySetResult(picked?.Path);
+                    var fallback = GetUniquePath(_paths.DownloadsFallbackDirectory, SanitizeFileName(null));
+                    args.ResultFilePath = fallback;
+                    args.Handled = true;
                 }
-                catch
-                {
-                    tcs.TrySetResult(uniquePath);
-                }
-            });
-
-            var chosenPath = await tcs.Task;
-            if (string.IsNullOrWhiteSpace(chosenPath))
-            {
-                args.Cancel = true;
-                args.Handled = true;
-                deferral.Complete();
-                return;
+                catch { }
             }
-            uniquePath = chosenPath;
-            args.ResultFilePath = uniquePath;
-            args.Handled = true;
-            deferral.Complete();
+        }
+    }
+
+    private void SyncOperationStateToVm(CoreWebView2DownloadOperation op, DownloadItemViewModel vm, bool isPrivate)
+    {
+        var previousState = vm.State;
+        vm.TotalBytes = op.TotalBytesToReceive > 0 ? op.TotalBytesToReceive : 0;
+        vm.ReceivedBytes = op.BytesReceived;
+
+        string nextState;
+        if (op.State == CoreWebView2DownloadState.Completed)
+        {
+            _userPausedIds.Remove(vm.Id);
+            nextState = "Completed";
+        }
+        else if (op.State == CoreWebView2DownloadState.Interrupted)
+        {
+            if (op.InterruptReason == CoreWebView2DownloadInterruptReason.UserPaused ||
+                _userPausedIds.Contains(vm.Id))
+            {
+                nextState = "Paused";
+            }
+            else
+            {
+                nextState = op.InterruptReason == CoreWebView2DownloadInterruptReason.UserCanceled
+                    ? "Cancelled"
+                    : "Interrupted";
+            }
         }
         else
         {
-            args.ResultFilePath = uniquePath;
-            args.Handled = true;
+            _userPausedIds.Remove(vm.Id);
+            nextState = "InProgress";
         }
 
-        var vm = new DownloadItemViewModel(
-            Guid.NewGuid(),
-            op.Uri,
-            Path.GetFileName(uniquePath),
-            uniquePath,
-            op.TotalBytesToReceive > 0 ? op.TotalBytesToReceive : 0,
-            op.BytesReceived,
-            "InProgress",
-            DateTimeOffset.UtcNow,
-            isPrivate)
+        vm.State = nextState;
+        vm.RefreshLabels();
+        if (nextState is "Completed" or "Cancelled")
         {
-            Operation = op
-        };
-
-        dispatcher.TryEnqueue(() =>
-        {
-            Downloads.Insert(0, vm);
-            DownloadStarted?.Invoke(vm);
-        });
-
+            // Release the native WebView2 COM wrapper once no further resume/progress operations apply
+            vm.Operation = null;
+        }
         if (!isPrivate)
         {
-            _store.Upsert(vm.ToRecord());
+            try { _store.Upsert(vm.ToRecord()); }
+            catch (Exception ex) { _logger.LogWarning(ex, "Failed updating download record for {DownloadId}", vm.Id); }
         }
 
-        op.BytesReceivedChanged += (_, _) =>
+        if (nextState != previousState)
         {
-            dispatcher.TryEnqueue(() =>
+            if (nextState == "Completed")
             {
-                vm.TotalBytes = op.TotalBytesToReceive > 0 ? op.TotalBytesToReceive : 0;
-                vm.ReceivedBytes = op.BytesReceived;
-                vm.UpdateSpeedSample(op.BytesReceived);
-                vm.RefreshLabels();
-            });
-        };
-
-        op.StateChanged += (_, _) =>
-        {
-            dispatcher.TryEnqueue(() =>
+                _logger.LogInformation("Download completed: Id={DownloadId}, Bytes={Bytes}, Private={IsPrivate}",
+                    vm.Id, vm.ReceivedBytes, isPrivate);
+                DownloadCompleted?.Invoke(vm);
+            }
+            else if (nextState is "Cancelled" or "Interrupted")
             {
-                vm.TotalBytes = op.TotalBytesToReceive > 0 ? op.TotalBytesToReceive : 0;
-                vm.ReceivedBytes = op.BytesReceived;
-
-                string nextState;
-                if (op.State == CoreWebView2DownloadState.Completed)
-                {
-                    _userPausedIds.Remove(vm.Id);
-                    nextState = "Completed";
-                }
-                else if (op.State == CoreWebView2DownloadState.Interrupted)
-                {
-                    if (op.InterruptReason == CoreWebView2DownloadInterruptReason.UserPaused ||
-                        _userPausedIds.Contains(vm.Id))
-                    {
-                        nextState = "Paused";
-                    }
-                    else
-                    {
-                        nextState = op.InterruptReason == CoreWebView2DownloadInterruptReason.UserCanceled
-                            ? "Cancelled"
-                            : "Interrupted";
-                    }
-                }
-                else
-                {
-                    _userPausedIds.Remove(vm.Id);
-                    nextState = "InProgress";
-                }
-
-                vm.State = nextState;
-                vm.RefreshLabels();
-                if (!isPrivate)
-                {
-                    _store.Upsert(vm.ToRecord());
-                }
-                if (nextState == "Completed")
-                {
-                    DownloadCompleted?.Invoke(vm);
-                }
-            });
-        };
-
-        _logger.LogInformation(
-            "Download started: Id={DownloadId}, Source={Source}, Type={FileType}, Private={IsPrivate}",
-            vm.Id,
-            LogSanitizer.SanitizeUrlForLog(vm.Url, isPrivate),
-            LogSanitizer.SanitizeFileExtensionForLog(vm.FileName, isPrivate),
-            isPrivate);
+                _logger.LogInformation("Download ended: Id={DownloadId}, State={State}, Reason={Reason}, Private={IsPrivate}",
+                    vm.Id, nextState, op.InterruptReason, isPrivate);
+            }
+        }
     }
 
     public bool PauseDownload(DownloadItemViewModel item)

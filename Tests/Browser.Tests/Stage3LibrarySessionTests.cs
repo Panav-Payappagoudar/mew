@@ -143,6 +143,47 @@ public class Stage3LibrarySessionTests : IDisposable
         Assert.Empty(closedStore.GetRecent(10));
     }
 
+    [Fact]
+    public void DownloadStore_UpsertsUpdatesStateAndClearsCleanly()
+    {
+        var db = new SqliteDatabase(Path.Combine(_tempDir, "dl.db"), AppDatabaseMigrations.All);
+        db.EnsureSchema();
+        var store = new DownloadStore(db);
+
+        var id = Guid.NewGuid();
+        var started = DateTimeOffset.UtcNow;
+        store.Upsert(new DownloadRecord(
+            id,
+            "https://github.com/Panav-Payappagoudar/mew/releases/download/v1.4.9/MewBrowserSetup-win-x64.exe",
+            "MewBrowserSetup-win-x64.exe",
+            @"C:\Downloads\MewBrowserSetup-win-x64.exe",
+            4096,
+            0,
+            "InProgress",
+            started,
+            null));
+
+        store.Upsert(new DownloadRecord(
+            id,
+            "https://github.com/Panav-Payappagoudar/mew/releases/download/v1.4.9/MewBrowserSetup-win-x64.exe",
+            "MewBrowserSetup-win-x64.exe",
+            @"C:\Downloads\MewBrowserSetup-win-x64.exe",
+            4096,
+            4096,
+            "Completed",
+            started,
+            DateTimeOffset.UtcNow));
+
+        var recent = store.GetRecent(10);
+        Assert.Single(recent);
+        Assert.Equal("Completed", recent[0].State);
+        Assert.Equal(4096, recent[0].ReceivedBytes);
+        Assert.NotNull(recent[0].CompletedUtc);
+
+        store.ClearAll();
+        Assert.Empty(store.GetRecent(10));
+    }
+
     public void Dispose()
     {
         SqliteConnection.ClearAllPools();

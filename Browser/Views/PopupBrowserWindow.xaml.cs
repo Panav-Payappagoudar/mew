@@ -37,6 +37,10 @@ public sealed partial class PopupBrowserWindow : Window
     private readonly WindowPlacementHelper _placementHelper;
     private readonly bool _isPrivate;
     private readonly Guid _popupId = Guid.NewGuid();
+    private readonly System.Threading.SemaphoreSlim _dialogGate = new(1, 1);
+    private bool _hasCompletedDocumentNavigation;
+    private int _activeDownloadCount;
+    private bool _closeRequestedDuringDownload;
     private bool _closed;
 
     public CoreWebView2? Core => _host.Core;
@@ -86,19 +90,87 @@ public sealed partial class PopupBrowserWindow : Window
             profileName,
             () => settings.CommandPaletteShortcut,
             () => settings.CustomShortcuts,
-            () => createdHost?.IsLoading == true);
+            () => createdHost?.IsLoading == true,
+            ShowPopupModalDialogQueuedAsync);
         _host = createdHost;
 
-        _host.StateChanged += h => DispatcherQueue.TryEnqueue(() => UpdateFromHost(h));
+        _host.StateChanged += h => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!h.IsLoading &&
+                !string.IsNullOrWhiteSpace(h.CurrentUrl) &&
+                !h.CurrentUrl.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase))
+            {
+                _hasCompletedDocumentNavigation = true;
+            }
+            UpdateFromHost(h);
+        });
         _host.WindowCloseRequested += _ => DispatcherQueue.TryEnqueue(() =>
         {
-            if (!_closed)
+            if (_closed) return;
+            if (_activeDownloadCount > 0)
             {
-                Close();
+                _closeRequestedDuringDownload = true;
+                try { AppWindow?.Hide(); } catch { }
+                return;
             }
+            Close();
         });
         _host.DownloadStarting += (_, dlArgs) =>
-            _downloadManager.HandleDownloadStarting(dlArgs, DispatcherQueue, _isPrivate);
+        {
+            var op = dlArgs.DownloadOperation;
+            _downloadManager.HandleDownloadStarting(
+                dlArgs,
+                DispatcherQueue,
+                _isPrivate,
+                () => WinRT.Interop.WindowNative.GetWindowHandle(this));
+
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_closed) return;
+                bool shouldTrack = !_hasCompletedDocumentNavigation || op is { State: CoreWebView2DownloadState.InProgress };
+                if (!shouldTrack) return;
+
+                _activeDownloadCount++;
+                if (!_hasCompletedDocumentNavigation)
+                {
+                    _closeRequestedDuringDownload = true;
+                    try { AppWindow?.Hide(); } catch { }
+                }
+
+                void FinishPopupDownload()
+                {
+                    _activeDownloadCount = Math.Max(0, _activeDownloadCount - 1);
+                    if (_activeDownloadCount == 0 && (_closeRequestedDuringDownload || !_hasCompletedDocumentNavigation))
+                    {
+                        DispatcherQueue.TryEnqueue(async () =>
+                        {
+                            await Task.Delay(150);
+                            if (!_closed)
+                            {
+                                Close();
+                            }
+                        });
+                    }
+                }
+
+                if (op is null || op.State != CoreWebView2DownloadState.InProgress)
+                {
+                    FinishPopupDownload();
+                }
+                else
+                {
+                    void OnPopupDlStateChanged(CoreWebView2DownloadOperation senderOp, object _)
+                    {
+                        if (senderOp.State != CoreWebView2DownloadState.InProgress)
+                        {
+                            try { senderOp.StateChanged -= OnPopupDlStateChanged; } catch { }
+                            DispatcherQueue.TryEnqueue(FinishPopupDownload);
+                        }
+                    }
+                    op.StateChanged += OnPopupDlStateChanged;
+                }
+            });
+        };
         _host.ExternalProtocolRequested += (_, extUri) => DispatcherQueue.TryEnqueue(async () =>
         {
             if (_externalProtocolCallback is not null)
@@ -146,6 +218,23 @@ public sealed partial class PopupBrowserWindow : Window
         }
         catch
         {
+        }
+    }
+
+    private async Task<ContentDialogResult> ShowPopupModalDialogQueuedAsync(ContentDialog dialog)
+    {
+        if (_closed || Content?.XamlRoot is null) return ContentDialogResult.None;
+        await _dialogGate.WaitAsync();
+        try
+        {
+            if (_closed || Content?.XamlRoot is null) return ContentDialogResult.None;
+            dialog.XamlRoot = Content.XamlRoot;
+            dialog.RequestedTheme = RootGrid.RequestedTheme;
+            return await dialog.ShowAsync();
+        }
+        finally
+        {
+            _dialogGate.Release();
         }
     }
 

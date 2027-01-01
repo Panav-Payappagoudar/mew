@@ -106,7 +106,12 @@ public sealed record Stage3LibrarySessionReport(
     bool DuplicateFilenameHandled,
     bool DownloadCancelVerified,
     bool PrivateDownloadNotPersisted,
-    bool DownloadStorePersistedCompletedAndCancelled);
+    bool DownloadStorePersistedCompletedAndCancelled,
+    bool RedirectExeDownloadWithoutErrorPage,
+    bool BlobDownloadCompleted,
+    bool DataUriDownloadCompleted,
+    bool BlankTargetDownloadAutoClosed,
+    string? DiagnosticNotes = null);
 
 public sealed record Stage4SecurityPrivacyReport(
     DateTimeOffset CapturedUtc,
@@ -1625,6 +1630,50 @@ public sealed class LiveVerificationRunner
                             try { ctx.Response.Close(); } catch { }
                         }
                     }
+                    else if (path == "/redirect-exe")
+                    {
+                        ctx.Response.StatusCode = 302;
+                        ctx.Response.RedirectLocation = "/assets/MewTest.exe";
+                        ctx.Response.Close();
+                    }
+                    else if (path == "/assets/MewTest.exe")
+                    {
+                        var exeBytes = new byte[4096];
+                        Random.Shared.NextBytes(exeBytes);
+                        ctx.Response.AddHeader("Content-Disposition", "attachment; filename=\"MewTest.exe\"");
+                        ctx.Response.ContentType = "application/octet-stream";
+                        ctx.Response.ContentLength64 = exeBytes.Length;
+                        await ctx.Response.OutputStream.WriteAsync(exeBytes);
+                        ctx.Response.Close();
+                    }
+                    else if (path == "/download-hub")
+                    {
+                        var hubHtml = """
+                            <!doctype html><html><head><title>DownloadHub</title></head>
+                            <body style="margin:0;padding:24px;font-family:sans-serif;">
+                            <a id="redir" href="/redirect-exe" style="display:inline-block;padding:12px 18px;margin-right:8px;">Download Exe</a>
+                            <button id="blobBtn" onclick="window.triggerBlob()" style="padding:12px 18px;margin-right:8px;">Blob Download</button>
+                            <a id="data" href="data:text/plain;base64,SGVsbG8gTWV3IERhdGE=" download="data_note.txt" style="display:inline-block;padding:12px 18px;margin-right:8px;">Data Download</a>
+                            <a id="blank" href="/redirect-exe" target="_blank" style="display:inline-block;padding:12px 18px;">Blank Download</a>
+                            <script>
+                            window.triggerBlob = () => {
+                                const b = new Blob(["Hello Mew Blob"], { type: "text/plain" });
+                                const u = URL.createObjectURL(b);
+                                const a = document.createElement("a");
+                                a.href = u;
+                                a.download = "blob_report.txt";
+                                document.body.appendChild(a);
+                                a.click();
+                            };
+                            </script>
+                            </body></html>
+                            """;
+                        var b = System.Text.Encoding.UTF8.GetBytes(hubHtml);
+                        ctx.Response.ContentType = "text/html; charset=utf-8";
+                        ctx.Response.ContentLength64 = b.Length;
+                        await ctx.Response.OutputStream.WriteAsync(b);
+                        ctx.Response.Close();
+                    }
                     else
                     {
                         var html = $"<!doctype html><html><head><title>Title_{path.Trim('/')}</title></head><body>OK {path}</body></html>";
@@ -1763,6 +1812,87 @@ public sealed class LiveVerificationRunner
                 bool dbDownloadsOk = dbDownloads.Any(d => d.State == "Completed") &&
                                      dbDownloads.Any(d => d.State == "Cancelled");
 
+                // 5. Real-world edge cases: 302 Redirect -> .exe (no ConnectionAborted error page!), blob:, data:, target="_blank"
+                window.Activate();
+                await Task.Delay(250);
+                // Allow automated multi-download verification on loopback test origin so no unattended modal blocks headless run
+                new SitePermissionStore(db).SetDecision($"http://127.0.0.1:{port}", "MultipleAutomaticDownloads", "Allow");
+                var hubTab = window.ViewModel.TabManager.CreateTab(activate: true);
+                window.ViewModel.TabManager.SelectTab(hubTab.Id);
+                await window.NavigateForVerificationAsync(hubTab.Id, $"http://127.0.0.1:{port}/download-hub", 15000);
+                await Task.Delay(350);
+                var hubHost = window.TryGetTabHost(hubTab.Id);
+                var hubCore = hubHost?.Core;
+
+                async Task TrustedClickAsync(string elementId)
+                {
+                    if (hubCore is null) return;
+                    await hubCore.CallDevToolsProtocolMethodAsync("Runtime.evaluate",
+                        $$"""{"expression":"(() => { const el = document.getElementById('{{elementId}}'); if (el) el.click(); })()","userGesture":true}""");
+                }
+
+                await TrustedClickAsync("redir");
+                Browser.Downloads.DownloadItemViewModel? exeDl = null;
+                for (int i = 0; i < 40; i++)
+                {
+                    exeDl = window.DownloadManager.Downloads
+                        .FirstOrDefault(d => !d.IsPrivate && d.FileName.Contains("MewTest", StringComparison.OrdinalIgnoreCase) && d.State == "Completed");
+                    if (exeDl is not null) break;
+                    await Task.Delay(100);
+                }
+                await Task.Delay(500);
+                bool redirectExeNoError = exeDl is { State: "Completed" } &&
+                                          File.Exists(exeDl.FilePath) &&
+                                          new FileInfo(exeDl.FilePath).Length == 4096 &&
+                                          !window.ViewModel.HasError &&
+                                          string.IsNullOrEmpty(hubTab.LastErrorText);
+
+                await TrustedClickAsync("blobBtn");
+                Browser.Downloads.DownloadItemViewModel? blobDl = null;
+                for (int i = 0; i < 30; i++)
+                {
+                    blobDl = window.DownloadManager.Downloads
+                        .FirstOrDefault(d => !d.IsPrivate && d.FileName.Contains("blob_report", StringComparison.OrdinalIgnoreCase) && d.State == "Completed");
+                    if (blobDl is not null) break;
+                    await Task.Delay(100);
+                }
+                bool blobOk = blobDl is { State: "Completed" } &&
+                              File.Exists(blobDl.FilePath) &&
+                              (await File.ReadAllTextAsync(blobDl.FilePath)).Contains("Hello Mew Blob", StringComparison.Ordinal);
+
+                await TrustedClickAsync("data");
+                Browser.Downloads.DownloadItemViewModel? dataDl = null;
+                for (int i = 0; i < 30; i++)
+                {
+                    dataDl = window.DownloadManager.Downloads
+                        .FirstOrDefault(d => !d.IsPrivate && d.FileName.Contains("data_note", StringComparison.OrdinalIgnoreCase) && d.State == "Completed");
+                    if (dataDl is not null) break;
+                    await Task.Delay(100);
+                }
+                bool dataOk = dataDl is { State: "Completed" } &&
+                              File.Exists(dataDl.FilePath) &&
+                              (await File.ReadAllTextAsync(dataDl.FilePath)).Contains("Hello Mew Data", StringComparison.Ordinal);
+
+                int tabCountBeforeBlank = window.ViewModel.TabManager.Tabs.Count;
+                int dlCountBeforeBlank = window.DownloadManager.Downloads.Count;
+                await TrustedClickAsync("blank");
+                Browser.Downloads.DownloadItemViewModel? blankDl = null;
+                for (int i = 0; i < 40; i++)
+                {
+                    if (window.DownloadManager.Downloads.Count > dlCountBeforeBlank)
+                    {
+                        blankDl = window.DownloadManager.Downloads
+                            .FirstOrDefault(d => !d.IsPrivate && d.Id != exeDl?.Id && d.FileName.Contains("MewTest", StringComparison.OrdinalIgnoreCase) && d.State == "Completed");
+                        if (blankDl is not null) break;
+                    }
+                    await Task.Delay(100);
+                }
+                await Task.Delay(500);
+                bool blankAutoClosedOk = blankDl is { State: "Completed" } &&
+                                         window.ViewModel.TabManager.Tabs.Count == tabCountBeforeBlank &&
+                                         window.ViewModel.TabManager.ActiveTab?.Id == hubTab.Id;
+                var diagNote = $"tabs={window.ViewModel.TabManager.Tabs.Count}/{tabCountBeforeBlank}, activeMatch={window.ViewModel.TabManager.ActiveTab?.Id == hubTab.Id}, dls=[{string.Join("; ", window.DownloadManager.Downloads.Take(6).Select(d => $"{d.FileName}:{d.State}|op={d.Operation?.State}:{d.ReceivedBytes}/{d.TotalBytes}:{d.Operation?.InterruptReason}"))}]";
+
                 privWin.Close();
                 privWin = null;
                 cts.Cancel();
@@ -1783,7 +1913,12 @@ public sealed class LiveVerificationRunner
                     dupNameOk,
                     cancelOk,
                     privateDlExcluded,
-                    dbDownloadsOk);
+                    dbDownloadsOk,
+                    redirectExeNoError,
+                    blobOk,
+                    dataOk,
+                    blankAutoClosedOk,
+                    diagNote);
 
                 var json = JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true });
                 Directory.CreateDirectory(Path.GetDirectoryName(outputJsonPath)!);

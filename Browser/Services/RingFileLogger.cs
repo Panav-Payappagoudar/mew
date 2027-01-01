@@ -9,7 +9,7 @@ namespace Browser.Services;
 public sealed class RingFileLoggerProvider : ILoggerProvider
 {
     private const long MaxLogFileBytes = 2 * 1024 * 1024;
-    private const int MaxRecentEntries = 200;
+    private const int MaxRecentEntries = 100;
 
     private readonly string _logFilePath;
     private readonly string _previousLogFilePath;

@@ -146,6 +146,7 @@ public sealed class TabLifecycleCoordinator : IDisposable
             if (changed)
             {
                 _stateRefreshedCallback?.Invoke();
+                ProcessMemoryProfiler.ScheduleGentleHostTrim();
             }
 
             SyncTimerState();

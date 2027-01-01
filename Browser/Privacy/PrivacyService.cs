@@ -133,16 +133,20 @@ public sealed class PrivacyService
         DispatcherQueue dispatcher,
         Func<XamlRoot?> xamlRootProvider,
         bool isPrivate,
-        string? privateScopeKey = null)
+        string? privateScopeKey = null,
+        Func<ContentDialog, Task<ContentDialogResult>>? modalDialogHost = null)
     {
         var origin = SecurityNavigationPolicy.NormalizeOrigin(args.Uri);
         if (origin is null)
         {
+            _logger.LogInformation("Permission denied (invalid origin): Kind={Kind}", args.PermissionKind);
             args.State = CoreWebView2PermissionState.Deny;
             return;
         }
 
         var kind = args.PermissionKind.ToString();
+        _logger.LogInformation("Permission requested: Kind={Kind}, Origin={Origin}, Private={Private}",
+            kind, Browser.Core.Utilities.LogSanitizer.SanitizeUrlForLog(origin, isPrivate), isPrivate);
         var saved = GetEffectivePermissionDecision(origin, kind, isPrivate, privateScopeKey);
         if (saved == "Allow")
         {
@@ -162,7 +166,17 @@ public sealed class PrivacyService
         }
 
         var deferral = args.GetDeferral();
-        dispatcher.TryEnqueue(async () =>
+        bool deferralCompleted = false;
+        void CompleteDeferral()
+        {
+            if (!deferralCompleted)
+            {
+                deferralCompleted = true;
+                try { deferral.Complete(); } catch { }
+            }
+        }
+
+        bool enqueued = dispatcher.TryEnqueue(async () =>
         {
             await _promptLock.WaitAsync();
             try
@@ -201,7 +215,9 @@ public sealed class PrivacyService
                     XamlRoot = root
                 };
 
-                var res = await dialog.ShowAsync();
+                var res = modalDialogHost is not null
+                    ? await modalDialogHost(dialog)
+                    : await dialog.ShowAsync();
                 bool allow = res == ContentDialogResult.Primary;
                 args.State = allow ? CoreWebView2PermissionState.Allow : CoreWebView2PermissionState.Deny;
 
@@ -222,9 +238,15 @@ public sealed class PrivacyService
             finally
             {
                 _promptLock.Release();
-                deferral.Complete();
+                CompleteDeferral();
             }
         });
+
+        if (!enqueued)
+        {
+            args.State = CoreWebView2PermissionState.Deny;
+            CompleteDeferral();
+        }
     }
 
     public void HandleCertificateErrorRequested(

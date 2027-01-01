@@ -91,6 +91,11 @@ public class M1SecurityHardeningTests : IDisposable
         // Ordinary non-sensitive diagnostic text remains intact
         const string diag = "SqliteException (code 5): database table is locked while retrying transaction";
         Assert.Equal(diag, LogSanitizer.SanitizeTextForLog(diag));
+
+        // Authority-only URLs followed by punctuation must remain clean origins rather than becoming [redacted-non-uri]
+        var structured = LogSanitizer.SanitizeTextForLog(
+            "Download started: Source=https://github.com, Origin=http://127.0.0.1:53295; Type=ext:.exe");
+        Assert.Equal("Download started: Source=https://github.com, Origin=http://127.0.0.1:53295; Type=ext:.exe", structured);
     }
 
     [Fact]

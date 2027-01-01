@@ -310,9 +310,19 @@
                     Style="{StaticResource ToolbarIconButtonStyle}"
                     Command="{x:Bind ViewModel.Sidebar.OpenDownloadsCommand}"
                     Visibility="{x:Bind ViewModel.ShowDownloadsButton, Mode=OneWay}"
-                    ToolTipService.ToolTip="Downloads (Ctrl+J)"
+                    ToolTipService.ToolTip="{x:Bind ViewModel.Sidebar.DownloadsToolbarTooltip, Mode=OneWay}"
                     AutomationProperties.Name="Downloads">
-                    <FontIcon Glyph="&#xE896;" FontSize="12" />
+                    <Grid>
+                        <FontIcon Glyph="&#xE896;" FontSize="12" />
+                        <Ellipse
+                            Width="6"
+                            Height="6"
+                            HorizontalAlignment="Right"
+                            VerticalAlignment="Top"
+                            Margin="0,1,1,0"
+                            Fill="{ThemeResource AccentBrush}"
+                            Visibility="{x:Bind ViewModel.Sidebar.HasActiveDownload, Mode=OneWay}" />
+                    </Grid>
                 </Button>
                 <Button
                     x:Name="SplitToggleBtn"

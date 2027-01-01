@@ -74,6 +74,9 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     public partial double ActiveDownloadPercent { get; set; }
 
+    [ObservableProperty]
+    public partial string DownloadsToolbarTooltip { get; set; } = "Downloads (Ctrl+J)";
+
     public double SidebarWidth => IsExpanded ? 238 : 54;
     public double SidebarLayoutWidth => BehaviorMode == SidebarBehaviorMode.ExpandOnHover ? 54 : SidebarWidth;
     public GridLength SidebarLayoutGridLength => new(SidebarLayoutWidth);
@@ -121,6 +124,14 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
         _workspaceManager.ActiveSpaceChanged += OnWorkspaceActiveSpaceChanged;
         _downloadManager.Downloads.CollectionChanged += OnDownloadsCollectionChanged;
         _downloadManager.DownloadStarted += HookDownloadItem;
+        foreach (var existingDl in _downloadManager.Downloads)
+        {
+            if (existingDl.IsInProgress || existingDl.IsPaused)
+            {
+                HookDownloadItem(existingDl);
+            }
+        }
+        RefreshDownloadIndicator();
     }
 
     private void OnTabManagerTabsChanged() => RefreshFromManager();
@@ -141,6 +152,7 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
     {
         if (_disposed) return;
         if (item.IsPrivate && !_isPrivateWindow) return;
+        if (_hookedDownloads.Contains(item)) return;
 
         item.PropertyChanged += OnDownloadItemPropertyChanged;
         _hookedDownloads.Add(item);
@@ -149,27 +161,36 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
 
     private void OnDownloadItemPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!_disposed)
+        if (_disposed) return;
+        if (sender is DownloadItemViewModel item && !item.IsInProgress && !item.IsPaused)
         {
-            RefreshDownloadIndicator();
+            item.PropertyChanged -= OnDownloadItemPropertyChanged;
+            _hookedDownloads.Remove(item);
         }
+        RefreshDownloadIndicator();
     }
 
     public void RefreshDownloadIndicator()
     {
-        var active = _downloadManager.Downloads
-            .FirstOrDefault(d => d.IsInProgress && (!d.IsPrivate || _isPrivateWindow));
+        var activeList = _downloadManager.Downloads
+            .Where(d => d.IsInProgress && (!d.IsPrivate || _isPrivateWindow))
+            .ToList();
+        var active = activeList.FirstOrDefault();
         if (active is null)
         {
             HasActiveDownload = false;
             ActiveDownloadLabel = string.Empty;
             ActiveDownloadPercent = 0;
+            DownloadsToolbarTooltip = "Downloads (Ctrl+J)";
         }
         else
         {
             HasActiveDownload = true;
-            ActiveDownloadLabel = $"{active.FileName} · {active.ProgressPercent:F0}%";
+            ActiveDownloadLabel = activeList.Count == 1
+                ? $"{active.FileName} · {active.ProgressPercent:F0}%"
+                : $"{activeList.Count} downloading · {active.FileName} ({active.ProgressPercent:F0}%)";
             ActiveDownloadPercent = active.ProgressPercent;
+            DownloadsToolbarTooltip = $"Downloads (Ctrl+J) — {ActiveDownloadLabel}";
         }
     }
 
@@ -377,7 +398,7 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
 
     public async Task PreloadDiskFaviconsAsync()
     {
-        foreach (var tab in _tabManager.Tabs.ToList())
+        foreach (var tab in _tabManager.GetTabsForSpace(_tabManager.ActiveSpaceId).ToList())
         {
             if (_tabFavicons.ContainsKey(tab.Id) || string.IsNullOrWhiteSpace(tab.FaviconUrl))
             {
@@ -385,7 +406,7 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
             }
 
             var img = await _faviconCache.TryLoadFromDiskAsync(tab.FaviconUrl);
-            if (img is not null)
+            if (!_disposed && img is not null)
             {
                 UpdateTabFavicon(tab.Id, img);
             }
@@ -407,6 +428,7 @@ public sealed partial class SidebarViewModel : ObservableObject, IDisposable
         }
 
         RefreshFromManager();
+        _ = PreloadDiskFaviconsAsync();
     }
 
     public void RefreshFromManager()

@@ -67,6 +67,10 @@ public sealed partial class MainWindow : Window
 
     private readonly Dictionary<Guid, WebView2TabHost> _tabHosts = new();
     private readonly Dictionary<Guid, string> _lastAppliedZoomOrigins = new();
+    private readonly Dictionary<Guid, Guid> _pendingDownloadTabOpeners = new();
+    private readonly Dictionary<Guid, int> _tabActiveDownloadCounts = new();
+    private readonly HashSet<Guid> _deferredCloseAfterDownloadTabs = [];
+    private readonly HashSet<Guid> _blankNewWindowTabs = [];
     private readonly List<PopupBrowserWindow> _childPopups = [];
     private readonly HashSet<string> _privateSessionAllowedPopupOrigins = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim _dialogGate = new(1, 1);
@@ -1342,7 +1346,8 @@ public sealed partial class MainWindow : Window
             profileName,
             () => _settings.CommandPaletteShortcut,
             () => _settings.CustomShortcuts,
-            ShouldInterceptEscapeInWebView);
+            ShouldInterceptEscapeInWebView,
+            ShowModalDialogQueuedAsync);
 
         host.StateChanged += h => DispatcherQueue.TryEnqueue(() => OnTabHostStateChanged(h));
         host.FaviconUpdated += (h, img, uri) => DispatcherQueue.TryEnqueue(() =>
@@ -1362,10 +1367,21 @@ public sealed partial class MainWindow : Window
         host.NewWindowRequested += (senderHost, nwArgs) => HandleNewWindowRequested(tab, senderHost, nwArgs);
         host.WindowCloseRequested += h => DispatcherQueue.TryEnqueue(() =>
         {
-            if (!_isClosed)
+            if (_isClosed) return;
+            if (_tabActiveDownloadCounts.TryGetValue(h.TabId, out int activeDl) && activeDl > 0)
             {
-                _ = HandleCtrlWCloseAsync(h.TabId);
+                _deferredCloseAfterDownloadTabs.Add(h.TabId);
+                if (_pendingDownloadTabOpeners.TryGetValue(h.TabId, out var openerId) &&
+                    openerId != Guid.Empty &&
+                    ViewModel.TabManager.Tabs.Any(t => t.Id == openerId))
+                {
+                    h.SetVisible(false);
+                    ViewModel.TabManager.SelectTab(openerId);
+                    ApplySplitLayout();
+                }
+                return;
             }
+            _ = HandleCtrlWCloseAsync(h.TabId);
         });
         host.FullScreenChanged += (_, isFs) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -1380,7 +1396,107 @@ public sealed partial class MainWindow : Window
         });
         host.DownloadStarting += (_, dlArgs) =>
         {
-            _downloadManager.HandleDownloadStarting(dlArgs, DispatcherQueue, isPriv);
+            var isPrivTab = isPriv;
+            var ownerHwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+            var op = dlArgs.DownloadOperation;
+            _downloadManager.HandleDownloadStarting(dlArgs, DispatcherQueue, isPrivTab, () => ownerHwnd);
+
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (_isClosed) return;
+                if (!string.IsNullOrEmpty(tab.LastErrorText) &&
+                    (ViewModel.ErrorCode == "ConnectionAborted" || ViewModel.ErrorCode == "Disconnected"))
+                {
+                    tab.LastErrorText = null;
+                    if (ViewModel.FocusedTargetTab?.Id == tab.Id)
+                    {
+                        ViewModel.ClearError();
+                    }
+                }
+
+                bool wasBlankNewWindow = _blankNewWindowTabs.Remove(tab.Id);
+                bool shouldTrackDownloadCompletion = wasBlankNewWindow ||
+                                                     _deferredCloseAfterDownloadTabs.Contains(tab.Id) ||
+                                                     op is { State: CoreWebView2DownloadState.InProgress };
+
+                if (wasBlankNewWindow)
+                {
+                    _deferredCloseAfterDownloadTabs.Add(tab.Id);
+                    if (_pendingDownloadTabOpeners.TryGetValue(tab.Id, out var openerId) &&
+                        openerId != Guid.Empty &&
+                        ViewModel.TabManager.Tabs.Any(t => t.Id == openerId))
+                    {
+                        if (_tabHosts.TryGetValue(tab.Id, out var dlHost))
+                        {
+                            dlHost.SetVisible(false);
+                        }
+                        ViewModel.TabManager.SelectTab(openerId);
+                        ApplySplitLayout();
+                    }
+                }
+
+                if (!shouldTrackDownloadCompletion)
+                {
+                    return;
+                }
+
+                void FinishDownloadTabTracking()
+                {
+                    if (_tabActiveDownloadCounts.TryGetValue(tab.Id, out int cur) && cur > 1)
+                    {
+                        _tabActiveDownloadCounts[tab.Id] = cur - 1;
+                    }
+                    else
+                    {
+                        _tabActiveDownloadCounts.Remove(tab.Id);
+                    }
+
+                    if (!_deferredCloseAfterDownloadTabs.Contains(tab.Id))
+                    {
+                        return;
+                    }
+                    if (_tabActiveDownloadCounts.TryGetValue(tab.Id, out int remaining) && remaining > 0)
+                    {
+                        return;
+                    }
+
+                    _deferredCloseAfterDownloadTabs.Remove(tab.Id);
+                    _pendingDownloadTabOpeners.TryGetValue(tab.Id, out var openerId);
+                    _pendingDownloadTabOpeners.Remove(tab.Id);
+
+                    DispatcherQueue.TryEnqueue(async () =>
+                    {
+                        await Task.Delay(150);
+                        if (_isClosed) return;
+                        if (ViewModel.TabManager.Tabs.Any(t => t.Id == tab.Id))
+                        {
+                            ViewModel.TabManager.RemoveTabWithoutRecordingHistory(tab.Id);
+                            if (openerId != Guid.Empty && ViewModel.TabManager.Tabs.Any(t => t.Id == openerId))
+                            {
+                                ViewModel.TabManager.SelectTab(openerId);
+                            }
+                        }
+                    });
+                }
+
+                _tabActiveDownloadCounts[tab.Id] = _tabActiveDownloadCounts.TryGetValue(tab.Id, out int c) ? c + 1 : 1;
+                if (op is null || op.State != CoreWebView2DownloadState.InProgress)
+                {
+                    FinishDownloadTabTracking();
+                }
+                else
+                {
+                    void OnTempDlStateChanged(CoreWebView2DownloadOperation senderOp, object _)
+                    {
+                        if (senderOp.State != CoreWebView2DownloadState.InProgress)
+                        {
+                            try { senderOp.StateChanged -= OnTempDlStateChanged; } catch { }
+                            DispatcherQueue.TryEnqueue(FinishDownloadTabTracking);
+                        }
+                    }
+                    op.StateChanged += OnTempDlStateChanged;
+                }
+            });
         };
         host.ExternalProtocolRequested += (_, externalUri) => DispatcherQueue.TryEnqueue(async () =>
         {
@@ -1588,11 +1704,15 @@ public sealed partial class MainWindow : Window
                 spaceId: openerTab.SpaceId,
                 isPrivate: isPriv);
             childTab.LifecycleState = TabLifecycleState.Active;
+            _blankNewWindowTabs.Add(childTab.Id);
+            _pendingDownloadTabOpeners[childTab.Id] = openerTab.Id;
 
             var childHost = GetOrCreateTabHost(childTab);
             await childHost.EnsureInitializedAsync();
             if (_isClosed || childHost.Core is null)
             {
+                _blankNewWindowTabs.Remove(childTab.Id);
+                _pendingDownloadTabOpeners.Remove(childTab.Id);
                 ViewModel.TabManager.RemoveTabWithoutRecordingHistory(childTab.Id);
                 args.Handled = true;
                 return;
@@ -1709,6 +1829,15 @@ public sealed partial class MainWindow : Window
             }
         }
 
+        if (!host.IsLoading &&
+            string.IsNullOrEmpty(tab.LastErrorText) &&
+            !string.IsNullOrWhiteSpace(host.CurrentUrl) &&
+            !host.CurrentUrl.StartsWith("about:blank", StringComparison.OrdinalIgnoreCase))
+        {
+            _blankNewWindowTabs.Remove(tab.Id);
+            _pendingDownloadTabOpeners.Remove(tab.Id);
+        }
+
         if (wasLoading && !host.IsLoading && !tab.IsPrivate && !_sessionContext.IsPrivateWindow && string.IsNullOrEmpty(tab.LastErrorText))
         {
             try
@@ -1810,6 +1939,23 @@ public sealed partial class MainWindow : Window
         ApplySplitLayout();
     }
 
+    private void SyncHostMemoryModeForVisibility(Guid tabId, WebView2TabHost host, bool isVisible)
+    {
+        if (isVisible)
+        {
+            host.SetLowMemoryMode(false);
+            return;
+        }
+
+        var tab = ViewModel.TabManager.Tabs.FirstOrDefault(t => t.Id == tabId);
+        bool keepNormal = tab is { IsAudioPlaying: true } or { IsLoading: true } ||
+                          (_tabActiveDownloadCounts.TryGetValue(tabId, out int dlCount) && dlCount > 0);
+        if (!keepNormal)
+        {
+            host.SetLowMemoryMode(true);
+        }
+    }
+
     private void ApplySplitLayout()
     {
         var split = ViewModel.SplitView;
@@ -1834,6 +1980,7 @@ public sealed partial class MainWindow : Window
                     Grid.SetColumnSpan(ctrl, 3);
                     Grid.SetRow(ctrl, 0);
                     Grid.SetRowSpan(ctrl, 3);
+                    SyncHostMemoryModeForVisibility(id, host, visible);
                 }
             }
             return;
@@ -1892,6 +2039,7 @@ public sealed partial class MainWindow : Window
                 Grid.SetColumnSpan(ctrl, 1);
                 Grid.SetRow(ctrl, 0);
                 Grid.SetRowSpan(ctrl, 1);
+                SyncHostMemoryModeForVisibility(id, host, isVisible: true);
             }
             else if (id == sId)
             {
@@ -1910,10 +2058,12 @@ public sealed partial class MainWindow : Window
                     Grid.SetRow(ctrl, 2);
                     Grid.SetRowSpan(ctrl, 1);
                 }
+                SyncHostMemoryModeForVisibility(id, host, isVisible: true);
             }
             else
             {
                 ctrl.Visibility = Visibility.Collapsed;
+                SyncHostMemoryModeForVisibility(id, host, isVisible: false);
             }
         }
     }
@@ -2079,6 +2229,12 @@ public sealed partial class MainWindow : Window
 
     private void DisposeTabHost(Guid tabId)
     {
+        _lastAppliedZoomOrigins.Remove(tabId);
+        _tabActiveDownloadCounts.Remove(tabId);
+        _deferredCloseAfterDownloadTabs.Remove(tabId);
+        _pendingDownloadTabOpeners.Remove(tabId);
+        _blankNewWindowTabs.Remove(tabId);
+
         if (_tabHosts.Remove(tabId, out var host))
         {
             if (host.Control is { } ctrl)
@@ -2087,11 +2243,35 @@ public sealed partial class MainWindow : Window
             }
             host.Dispose();
             _lifecycleCoordinator.SyncTimerState();
+            ProcessMemoryProfiler.ScheduleGentleHostTrim();
         }
     }
 
     private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
     {
+        if (args.DidPresenterChange && sender.Presenter is OverlappedPresenter presenter)
+        {
+            if (presenter.State == OverlappedPresenterState.Minimized)
+            {
+                foreach (var (id, host) in _tabHosts)
+                {
+                    SyncHostMemoryModeForVisibility(id, host, isVisible: false);
+                }
+                ProcessMemoryProfiler.ScheduleGentleHostTrim();
+            }
+            else
+            {
+                var visibleIds = GetVisibleTabIds();
+                foreach (var vid in visibleIds)
+                {
+                    if (_tabHosts.TryGetValue(vid, out var host) && host.Control?.Visibility == Visibility.Visible)
+                    {
+                        host.SetLowMemoryMode(false);
+                    }
+                }
+            }
+        }
+
         if (!_persistWindowPlacement || _isClosed) return;
         if (!args.DidPositionChange && !args.DidSizeChange && !args.DidPresenterChange) return;
         if (ViewModel.IsFullScreen) return;
@@ -2256,11 +2436,22 @@ public sealed partial class MainWindow : Window
             _privateSessionAllowedPopupOrigins.Clear();
         }
 
+        _lastCompletedDownload = null;
+        _currentReaderArticle = null;
+        _preOverlayFocus = null;
+        _lastBlockedPopupUri = null;
+        _lastBlockedPopupOrigin = null;
+
         foreach (var host in _tabHosts.Values)
         {
             host.Dispose();
         }
         _tabHosts.Clear();
+        _lastAppliedZoomOrigins.Clear();
+        _tabActiveDownloadCounts.Clear();
+        _deferredCloseAfterDownloadTabs.Clear();
+        _pendingDownloadTabOpeners.Clear();
+        _blankNewWindowTabs.Clear();
     }
 
     private IReadOnlySet<Guid> GetVisibleTabIds()
@@ -2278,9 +2469,29 @@ public sealed partial class MainWindow : Window
         return set;
     }
 
-    public async Task<ContentDialogResult> ShowModalDialogAsync(ContentDialog dialog)
+    public Task<ContentDialogResult> ShowModalDialogAsync(ContentDialog dialog)
+        => ShowModalDialogCoreAsync(dialog, waitIfBusy: false);
+
+    public Task<ContentDialogResult> ShowModalDialogQueuedAsync(ContentDialog dialog)
+        => ShowModalDialogCoreAsync(dialog, waitIfBusy: true);
+
+    private async Task<ContentDialogResult> ShowModalDialogCoreAsync(ContentDialog dialog, bool waitIfBusy)
     {
-        if (_isClosed || Content?.XamlRoot is null || !await _dialogGate.WaitAsync(0))
+        if (_isClosed || Content?.XamlRoot is null)
+        {
+            return ContentDialogResult.None;
+        }
+
+        if (waitIfBusy)
+        {
+            await _dialogGate.WaitAsync();
+            if (_isClosed || Content?.XamlRoot is null)
+            {
+                _dialogGate.Release();
+                return ContentDialogResult.None;
+            }
+        }
+        else if (!await _dialogGate.WaitAsync(0))
         {
             return ContentDialogResult.None;
         }
@@ -2473,8 +2684,14 @@ public sealed partial class MainWindow : Window
             _sessionContext.IsPrivateWindow,
             retryDownloadCallback: async url =>
             {
-                var target = ViewModel.FocusedTargetTab ?? ViewModel.TabManager.CreateTab(url: url, title: url, activate: true, isPrivate: _sessionContext.IsPrivateWindow);
-                await NavigateTabAsync(target.Id, url);
+                var activeId = ViewModel.TabManager.ActiveTab?.Id ?? Guid.Empty;
+                var dlTab = ViewModel.TabManager.CreateTab(url: url, title: url, activate: false, isPrivate: _sessionContext.IsPrivateWindow);
+                _blankNewWindowTabs.Add(dlTab.Id);
+                if (activeId != Guid.Empty)
+                {
+                    _pendingDownloadTabOpeners[dlTab.Id] = activeId;
+                }
+                await NavigateTabAsync(dlTab.Id, url);
             },
             onBookmarksChangedCallback: () =>
             {
@@ -2666,7 +2883,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close
         };
-        if (await ShowModalDialogAsync(dialog) == ContentDialogResult.Primary)
+        if (await ShowModalDialogQueuedAsync(dialog) == ContentDialogResult.Primary)
         {
             await Launcher.LaunchUriAsync(uri);
         }
@@ -2945,9 +3162,11 @@ public sealed partial class MainWindow : Window
             DisposeTabHost(tab.Id);
             tab.Url = string.Empty;
             tab.Title = "New Tab";
+            tab.LastErrorText = null;
             tab.CanGoBack = false;
             tab.CanGoForward = false;
             tab.LifecycleState = TabLifecycleState.Unloaded;
+            ViewModel.ClearError();
             ViewModel.Sidebar.RefreshFromManager();
             SyncActiveTabDisplay();
         }

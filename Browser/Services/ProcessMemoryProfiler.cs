@@ -170,6 +170,35 @@ public sealed class ProcessMemoryProfiler
             unloadedOrDiscarded);
     }
 
+    private static long _lastGentleTrimTicks;
+
+    public static void ScheduleGentleHostTrim()
+    {
+        long now = Environment.TickCount64;
+        long prev = System.Threading.Interlocked.Read(ref _lastGentleTrimTicks);
+        if (now - prev < 30_000)
+        {
+            return;
+        }
+        if (System.Threading.Interlocked.CompareExchange(ref _lastGentleTrimTicks, now, prev) != prev)
+        {
+            return;
+        }
+
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                GC.Collect(1, GCCollectionMode.Optimized, blocking: false);
+                using var proc = Process.GetCurrentProcess();
+                SetProcessWorkingSetSize(proc.Handle, -1, -1);
+            }
+            catch
+            {
+            }
+        });
+    }
+
     public static void TrimHostWorkingSet()
     {
         try

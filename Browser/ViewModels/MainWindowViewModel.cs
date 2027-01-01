@@ -669,6 +669,7 @@ public sealed partial class MainWindowViewModel : ObservableObject
     {
         IsCommandPaletteOpen = false;
         CommandPaletteQuery = string.Empty;
+        PaletteItems.Clear();
     }
 
     [RelayCommand]
@@ -701,6 +702,14 @@ public sealed partial class MainWindowViewModel : ObservableObject
         if (IsCommandPaletteOpen)
         {
             RefreshCommandPalette(value);
+        }
+    }
+
+    partial void OnIsSuggestionsOpenChanged(bool value)
+    {
+        if (!value && Suggestions.Count > 0)
+        {
+            Suggestions.Clear();
         }
     }
 

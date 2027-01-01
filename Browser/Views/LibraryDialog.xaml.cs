@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -14,18 +16,45 @@ namespace Browser.Views;
 
 public sealed partial class LibraryDialog : ContentDialog
 {
-    public sealed class LibraryItemRow
+    public sealed class LibraryItemRow : INotifyPropertyChanged
     {
+        public event PropertyChangedEventHandler? PropertyChanged;
+
         public string Section { get; init; } = string.Empty;
         public bool IsGroupHeader { get; init; }
         public string HeaderText { get; init; } = string.Empty;
         public string Title { get; init; } = string.Empty;
-        public string Subtitle { get; init; } = string.Empty;
+        private string _subtitle = string.Empty;
+        public string Subtitle
+        {
+            get => _subtitle;
+            set
+            {
+                if (_subtitle != value)
+                {
+                    _subtitle = value;
+                    PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Subtitle)));
+                }
+            }
+        }
         public string? Url { get; init; }
         public string FullTooltip => string.IsNullOrWhiteSpace(Url) ? $"{Title}\n{Subtitle}" : $"{Title}\n{Url}";
         public BookmarkEntry? Bookmark { get; init; }
         public long? HistoryId { get; init; }
         public DownloadItemViewModel? Download { get; init; }
+
+        public void NotifyDownloadVisualsChanged()
+        {
+            if (Download is null) return;
+            _subtitle = Download.StatusText;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Subtitle)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(OpenDownloadVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PauseVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ResumeVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CancelVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(RetryVisibility)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DownloadProgressVisibility)));
+        }
 
         public Visibility HeaderVisibility => IsGroupHeader ? Visibility.Visible : Visibility.Collapsed;
         public Visibility RowVisibility => IsGroupHeader ? Visibility.Collapsed : Visibility.Visible;
@@ -50,6 +79,8 @@ public sealed partial class LibraryDialog : ContentDialog
     private readonly Action? _onBookmarksChangedCallback;
     private readonly IntPtr _ownerHwnd;
     private readonly bool _isPrivateWindow;
+    private readonly List<(DownloadItemViewModel Item, PropertyChangedEventHandler Handler)> _hookedDownloadRows = [];
+    private bool _isLiveDownloadsHooked;
     private IReadOnlyList<DetectedChromiumProfile> _detectedBrowserProfiles = [];
     private string _activeSection;
     private string _selectedFolder = "All Folders";
@@ -80,8 +111,35 @@ public sealed partial class LibraryDialog : ContentDialog
         _ownerHwnd = ownerHwnd;
 
         InitializeComponent();
+        Closed += (_, _) => UnhookLiveDownloadUpdates();
         RefreshFolderDropdown();
         RefreshSectionUI();
+    }
+
+    private void UnhookLiveDownloadUpdates()
+    {
+        if (_isLiveDownloadsHooked)
+        {
+            _downloads.Downloads.CollectionChanged -= OnDownloadsCollectionChanged;
+            _isLiveDownloadsHooked = false;
+        }
+        foreach (var (item, handler) in _hookedDownloadRows)
+        {
+            item.PropertyChanged -= handler;
+        }
+        _hookedDownloadRows.Clear();
+    }
+
+    private void OnDownloadsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_activeSection != "downloads") return;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (_activeSection == "downloads")
+            {
+                RefreshSectionUI();
+            }
+        });
     }
 
     private void RefreshFolderDropdown()
@@ -125,6 +183,8 @@ public sealed partial class LibraryDialog : ContentDialog
         {
             ExecWarningBar.IsOpen = false;
         }
+
+        UnhookLiveDownloadUpdates();
 
         var rows = new List<LibraryItemRow>();
         var q = SearchBox.Text;
@@ -174,16 +234,23 @@ public sealed partial class LibraryDialog : ContentDialog
         }
         else
         {
+            _downloads.Downloads.CollectionChanged += OnDownloadsCollectionChanged;
+            _isLiveDownloadsHooked = true;
             foreach (var d in _downloads.Downloads)
             {
                 if (d.IsPrivate && !_isPrivateWindow) continue;
-                rows.Add(new LibraryItemRow
+                var row = new LibraryItemRow
                 {
                     Section = "downloads",
                     Title = d.FileName,
                     Subtitle = d.StatusText,
+                    Url = d.Url,
                     Download = d
-                });
+                };
+                PropertyChangedEventHandler handler = (_, _) => DispatcherQueue.TryEnqueue(row.NotifyDownloadVisualsChanged);
+                d.PropertyChanged += handler;
+                _hookedDownloadRows.Add((d, handler));
+                rows.Add(row);
             }
         }
 
@@ -523,6 +590,15 @@ public sealed partial class LibraryDialog : ContentDialog
         if (sender is FrameworkElement { Tag: LibraryItemRow { Download: { } dl } } &&
             _retryDownloadCallback is not null)
         {
+            if (dl.Url.StartsWith("blob:", StringComparison.OrdinalIgnoreCase) ||
+                dl.Url.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+            {
+                StatusInfoBar.Severity = InfoBarSeverity.Informational;
+                StatusInfoBar.Title = "Cannot retry temporary in-page download";
+                StatusInfoBar.Message = "Blob and data downloads are tied to the page session that generated them. Trigger the download again from the source website.";
+                StatusInfoBar.IsOpen = true;
+                return;
+            }
             Hide();
             await _retryDownloadCallback(dl.Url);
         }

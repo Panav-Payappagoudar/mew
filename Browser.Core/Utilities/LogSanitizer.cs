@@ -10,7 +10,7 @@ namespace Browser.Core.Utilities;
 /// </summary>
 public static partial class LogSanitizer
 {
-    [GeneratedRegex(@"(?:view-source:)?(?:https?|wss?|ftp|file)://[^\s""'<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
+    [GeneratedRegex(@"(?:view-source:)?(?:https?|wss?|ftp|file)://[^\s""'<>]*[^\s""'<>,.;:)\]]", RegexOptions.IgnoreCase | RegexOptions.Compiled)]
     private static partial Regex EmbeddedUrlRegex();
 
     [GeneratedRegex(@"\\\\[^\s\\""'<>|*?]+\\(?:[^\r\n\\""'<>|*?]+\\)*[^\r\n\s""'<>|*?]+", RegexOptions.Compiled)]

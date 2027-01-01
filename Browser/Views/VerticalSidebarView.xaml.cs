@@ -265,9 +265,8 @@ public sealed partial class VerticalSidebarView : UserControl
             return;
         }
 
-        if (IsPhysicalPointerInsideSidebar() == true)
+        if (_isPointerInside && IsPhysicalPointerInsideSidebar() == true)
         {
-            _isPointerInside = true;
             return;
         }
 

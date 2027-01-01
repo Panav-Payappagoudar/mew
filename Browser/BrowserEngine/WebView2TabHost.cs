@@ -43,6 +43,7 @@ public sealed class WebView2TabHost : IDisposable
     private readonly Func<string> _paletteShortcutProvider;
     private readonly Func<IReadOnlyDictionary<string, string>?> _customShortcutsProvider;
     private readonly Func<bool> _shouldInterceptEscapeProvider;
+    private readonly Func<ContentDialog, Task<ContentDialogResult>>? _modalDialogHost;
     private readonly ILogger<WebView2TabHost> _logger;
     private readonly SemaphoreSlim _initLock = new(1, 1);
     private readonly string _keyBridgeNonce = Guid.NewGuid().ToString("N");
@@ -60,6 +61,8 @@ public sealed class WebView2TabHost : IDisposable
     private string _profileName = "Default";
     private double _pendingRestoreScrollY;
     private ulong _activeNavigationId;
+    private ulong _lastDownloadNavigationId;
+    private DateTimeOffset _lastDownloadStartingUtc = DateTimeOffset.MinValue;
     private CoreWebView2DevToolsProtocolEventReceiver? _securityEventReceiver;
     private CoreWebView2DevToolsProtocolEventReceiver? _visibleSecurityEventReceiver;
 
@@ -114,7 +117,8 @@ public sealed class WebView2TabHost : IDisposable
         string profileName = "Default",
         Func<string>? paletteShortcutProvider = null,
         Func<IReadOnlyDictionary<string, string>?>? customShortcutsProvider = null,
-        Func<bool>? shouldInterceptEscapeProvider = null)
+        Func<bool>? shouldInterceptEscapeProvider = null,
+        Func<ContentDialog, Task<ContentDialogResult>>? modalDialogHost = null)
     {
         TabId = tabId;
         _environmentService = environmentService;
@@ -129,6 +133,7 @@ public sealed class WebView2TabHost : IDisposable
         _paletteShortcutProvider = paletteShortcutProvider ?? (() => ShortcutRegistry.DefaultCommandPaletteShortcut);
         _customShortcutsProvider = customShortcutsProvider ?? (() => null);
         _shouldInterceptEscapeProvider = shouldInterceptEscapeProvider ?? (() => false);
+        _modalDialogHost = modalDialogHost;
     }
 
     private KeyEventHandler? _webViewKeyDownHandler;
@@ -884,6 +889,32 @@ public sealed class WebView2TabHost : IDisposable
             }
             else
             {
+                // WebView2 aborts the frame navigation with ConnectionAborted/Disconnected right BEFORE
+                // raising DownloadStarting when clicking an attachment/redirect download link (e.g. GitHub Releases).
+                // Pause briefly so download-aborted navigations never flash an error page over the site.
+                if (args.WebErrorStatus is CoreWebView2WebErrorStatus.ConnectionAborted or CoreWebView2WebErrorStatus.Disconnected)
+                {
+                    var failedNavId = args.NavigationId;
+                    var completedAt = DateTimeOffset.UtcNow;
+                    bool recentlyDownloaded = _lastDownloadNavigationId == failedNavId ||
+                                              _lastDownloadStartingUtc >= completedAt.AddSeconds(-2);
+                    if (!recentlyDownloaded)
+                    {
+                        await Task.Delay(400);
+                        if (_disposed || _activeNavigationId != failedNavId)
+                        {
+                            return;
+                        }
+                        recentlyDownloaded = _lastDownloadNavigationId == failedNavId ||
+                                             _lastDownloadStartingUtc >= completedAt.AddSeconds(-2);
+                    }
+                    if (recentlyDownloaded)
+                    {
+                        StateChanged?.Invoke(this);
+                        return;
+                    }
+                }
+
                 var errorText = FormatWebError(args.WebErrorStatus);
                 _logger.LogWarning("Navigation failed for {Target}: {Status}", LogSanitizer.SanitizeUrlForLog(CurrentUrl, _isPrivate), args.WebErrorStatus);
                 NavigationFailed?.Invoke(
@@ -991,10 +1022,14 @@ public sealed class WebView2TabHost : IDisposable
     }
 
     private void OnDownloadStarting(CoreWebView2 sender, CoreWebView2DownloadStartingEventArgs args)
-        => DownloadStarting?.Invoke(this, args);
+    {
+        _lastDownloadStartingUtc = DateTimeOffset.UtcNow;
+        _lastDownloadNavigationId = _activeNavigationId;
+        DownloadStarting?.Invoke(this, args);
+    }
 
     private void OnPermissionRequested(CoreWebView2 sender, CoreWebView2PermissionRequestedEventArgs args)
-        => _privacyService.HandlePermissionRequested(sender, args, _dispatcherQueue, _xamlRootProvider, _isPrivate, _profileName);
+        => _privacyService.HandlePermissionRequested(sender, args, _dispatcherQueue, _xamlRootProvider, _isPrivate, _profileName, _modalDialogHost);
 
     private void OnServerCertificateErrorDetected(CoreWebView2 sender, CoreWebView2ServerCertificateErrorDetectedEventArgs args)
     {

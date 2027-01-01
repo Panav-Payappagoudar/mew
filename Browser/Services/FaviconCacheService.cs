@@ -22,7 +22,7 @@ public sealed class FaviconCacheService
     };
 
     private readonly AppPaths _paths;
-    private readonly LruCache<string, ImageSource> _cache = new(64);
+    private readonly LruCache<string, ImageSource> _cache = new(48);
 
     static FaviconCacheService()
     {
