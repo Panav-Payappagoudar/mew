@@ -14,7 +14,7 @@ Just fast, calm everyday browsing crafted natively for Windows 10 and 11.
 <br />
 
 <a href="https://github.com/Panav-Payappagoudar/mew/releases/latest">
-  <img src="https://img.shields.io/badge/Download_Mew_v1.4.5-Windows_10%2F11_x64-5B8AF0?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Mew v1.4.5 for Windows" />
+  <img src="https://img.shields.io/badge/Download_Mew_v1.4.6-Windows_10%2F11_x64-5B8AF0?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Mew v1.4.6 for Windows" />
 </a>
 
 <br /><br />
@@ -104,7 +104,7 @@ Switch palettes in real time across windows, sidebars, and menus inside **Settin
 > Works on **Windows 10 (2004 / Build 19041+)** and **Windows 11 (`x64`)**.
 
 ### Recommended Download
-👉 **[Download `MewBrowserSetup-Standalone-win-x64.exe` (`v1.4.5`)](https://github.com/Panav-Payappagoudar/mew/releases/latest/download/MewBrowserSetup-Standalone-win-x64.exe)**  
+👉 **[Download `MewBrowserSetup-Standalone-win-x64.exe` (`v1.4.6`)](https://github.com/Panav-Payappagoudar/mew/releases/latest/download/MewBrowserSetup-Standalone-win-x64.exe)**  
 One installer with everything included — zero extra runtimes to hunt down.
 
 | Other Options | When to Choose |
