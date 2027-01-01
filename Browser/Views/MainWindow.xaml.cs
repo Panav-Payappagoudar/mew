@@ -74,8 +74,6 @@ public sealed partial class MainWindow : Window
     private readonly Debouncer _placementDebouncer = new(TimeSpan.FromMilliseconds(600));
     private readonly WindowPlacementHelper _placementHelper;
 
-    private readonly OverscrollGestureTracker _startPageGestureTracker = new();
-    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _gesturePillTimer;
     private WebView2? _readerWebView;
     private SettingsWindow? _settingsWindow;
     private ExtractedArticle? _currentReaderArticle;
@@ -1344,8 +1342,7 @@ public sealed partial class MainWindow : Window
             profileName,
             () => _settings.CommandPaletteShortcut,
             () => _settings.CustomShortcuts,
-            ShouldInterceptEscapeInWebView,
-            () => _settings.TouchpadGesturesEnabled);
+            ShouldInterceptEscapeInWebView);
 
         host.StateChanged += h => DispatcherQueue.TryEnqueue(() => OnTabHostStateChanged(h));
         host.FaviconUpdated += (h, img, uri) => DispatcherQueue.TryEnqueue(() =>
@@ -1412,10 +1409,6 @@ public sealed partial class MainWindow : Window
             {
                 ExecuteShortcutCommand(cmd);
             }
-        });
-        host.GestureTriggered += (senderHost, cmd) => DispatcherQueue.TryEnqueue(() =>
-        {
-            HandleGestureTriggered(senderHost.TabId, cmd);
         });
         host.ProcessCrashed += (_, kind) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -2223,7 +2216,6 @@ public sealed partial class MainWindow : Window
     private void OnWindowClosed(object sender, WindowEventArgs args)
     {
         _isClosed = true;
-        _gesturePillTimer?.Stop();
         _placementDebouncer.Dispose();
         SaveCurrentWindowPlacement();
         _placementHelper.Dispose();
@@ -2756,97 +2748,6 @@ public sealed partial class MainWindow : Window
             dep = VisualTreeHelper.GetParent(dep);
         }
         return false;
-    }
-
-    private void RootGrid_PointerPressed(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_settings.TouchpadGesturesEnabled) return;
-        var props = e.GetCurrentPoint(RootGrid).Properties;
-        if (props.IsXButton1Pressed)
-        {
-            if (ViewModel.CanGoBack)
-            {
-                e.Handled = true;
-                HandleGestureTriggered(ViewModel.FocusedTargetTab?.Id ?? Guid.Empty, BrowserShortcutCommand.GoBack);
-            }
-        }
-        else if (props.IsXButton2Pressed)
-        {
-            if (ViewModel.CanGoForward)
-            {
-                e.Handled = true;
-                HandleGestureTriggered(ViewModel.FocusedTargetTab?.Id ?? Guid.Empty, BrowserShortcutCommand.GoForward);
-            }
-        }
-    }
-
-    private void StartPageOverlay_PointerWheelChanged(object sender, PointerRoutedEventArgs e)
-    {
-        if (!_settings.TouchpadGesturesEnabled || !ViewModel.IsStartPageVisible) return;
-        var props = e.GetCurrentPoint(StartPageOverlay).Properties;
-        double dx = props.IsHorizontalMouseWheel ? props.MouseWheelDelta : 0;
-        double dy = props.IsHorizontalMouseWheel ? 0 : -props.MouseWheelDelta;
-        var step = _startPageGestureTracker.EvaluateWheelStep(
-            dx,
-            dy,
-            atTop: true,
-            atLeft: true,
-            atRight: true,
-            Environment.TickCount64,
-            canGoBack: ViewModel.CanGoBack,
-            canGoForward: ViewModel.CanGoForward);
-
-        if (step.TriggeredCommand != BrowserShortcutCommand.None)
-        {
-            HandleGestureTriggered(ViewModel.FocusedTargetTab?.Id ?? Guid.Empty, step.TriggeredCommand);
-        }
-    }
-
-    private void HandleGestureTriggered(Guid tabId, BrowserShortcutCommand cmd)
-    {
-        if (_isClosed) return;
-        var activeId = ViewModel.FocusedTargetTab?.Id;
-        if (activeId is null || (tabId != Guid.Empty && tabId != activeId.Value)) return;
-
-        switch (cmd)
-        {
-            case BrowserShortcutCommand.GoBack when ViewModel.CanGoBack:
-                ShowGestureFeedbackPill("\uE72B", "Back");
-                ViewModel.GoBackCommand.Execute(null);
-                break;
-            case BrowserShortcutCommand.GoForward when ViewModel.CanGoForward:
-                ShowGestureFeedbackPill("\uE72A", "Forward");
-                ViewModel.GoForwardCommand.Execute(null);
-                break;
-            case BrowserShortcutCommand.Reload:
-                ShowGestureFeedbackPill("\uE72C", ViewModel.FocusedTargetTab?.IsBlankStartPage == true ? "Start Page refreshed" : "Reloading...");
-                ViewModel.ReloadOrStopCommand.Execute(null);
-                break;
-        }
-    }
-
-    private void ShowGestureFeedbackPill(string glyph, string label)
-    {
-        if (GestureFeedbackPill is null || GestureFeedbackIcon is null || GestureFeedbackText is null) return;
-        GestureFeedbackIcon.Glyph = glyph;
-        GestureFeedbackText.Text = label;
-        MotionSystem.AnimateFadeSlideIn(GestureFeedbackPill, fromOffsetY: -10, durationMs: MotionSystem.HoverDurationMs);
-
-        if (_gesturePillTimer is null)
-        {
-            _gesturePillTimer = DispatcherQueue.CreateTimer();
-            _gesturePillTimer.IsRepeating = false;
-            _gesturePillTimer.Tick += (_, _) =>
-            {
-                if (!_isClosed)
-                {
-                    MotionSystem.AnimateFadeOutAndCollapse(GestureFeedbackPill, MotionSystem.HoverDurationMs);
-                }
-            };
-        }
-        _gesturePillTimer.Stop();
-        _gesturePillTimer.Interval = TimeSpan.FromMilliseconds(750);
-        _gesturePillTimer.Start();
     }
 
     private void DismissSuggestionsAndRestoreAddress()

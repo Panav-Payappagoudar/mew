@@ -707,17 +707,7 @@
                     </StackPanel>
 
                     <!-- 8. Keyboard & Accessibility -->
-                    <StackPanel x:Name="PanelKeyboard" Tag="keyboard shortcuts hotkeys keybindings accessibility reduced motion animations touchpad gestures swipe trackpad pull refresh command palette ctrl+w" Spacing="10" Visibility="Collapsed">
-                        <Border Style="{StaticResource SettingsCardStyle}">
-                            <Grid ColumnSpacing="16">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                <StackPanel Spacing="2" VerticalAlignment="Center">
-                                    <TextBlock Text="Laptop Touchpad &amp; Swipe Gestures" Style="{StaticResource SettingsRowTitleStyle}" />
-                                    <TextBlock Text="Two-finger swipe Left/Right for Back/Forward, and pull down at top of page to Reload." Style="{StaticResource SettingsRowDescStyle}" />
-                                </StackPanel>
-                                <ToggleSwitch x:Name="TouchpadGesturesToggle" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" Toggled="AnyControl_Changed" />
-                            </Grid>
-                        </Border>
+                    <StackPanel x:Name="PanelKeyboard" Tag="keyboard shortcuts hotkeys keybindings accessibility reduced motion animations command palette ctrl+w" Spacing="10" Visibility="Collapsed">
                         <Border Style="{StaticResource SettingsCardStyle}">
                             <Grid ColumnSpacing="16">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="0" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>

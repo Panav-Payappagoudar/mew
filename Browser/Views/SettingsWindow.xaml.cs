@@ -394,7 +394,6 @@ public sealed partial class SettingsWindow : Window
                 InstallUnpackedExtensionBtn.IsEnabled = false;
             }
 
-            TouchpadGesturesToggle.IsOn = _settings.TouchpadGesturesEnabled;
             ReducedAnimationsToggle.IsOn = _settings.ReducedAnimationsOverride;
             CommandPaletteShortcutCombo.Items.Clear();
             var activePaletteShortcut = ShortcutRegistry.NormalizeCommandPaletteShortcut(_settings.CommandPaletteShortcut);
@@ -506,7 +505,6 @@ public sealed partial class SettingsWindow : Window
         _settings.ShowDownloadNotifications = ShowDownloadNotificationsToggle.IsOn;
 
         _settings.BrowserExtensionsEnabled = BrowserExtensionsToggle.IsOn;
-        _settings.TouchpadGesturesEnabled = TouchpadGesturesToggle.IsOn;
         _settings.ReducedAnimationsOverride = ReducedAnimationsToggle.IsOn;
         if (CommandPaletteShortcutCombo.SelectedItem is ComboBoxItem { Tag: string paletteTag })
         {

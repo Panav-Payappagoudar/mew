@@ -14,7 +14,7 @@ Just fast, calm everyday browsing crafted natively for Windows 10 and 11.
 <br />
 
 <a href="https://github.com/Panav-Payappagoudar/mew/releases/latest">
-  <img src="https://img.shields.io/badge/Download_Mew_v1.4.7-Windows_10%2F11_x64-5B8AF0?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Mew v1.4.7 for Windows" />
+  <img src="https://img.shields.io/badge/Download_Mew_v1.4.8-Windows_10%2F11_x64-5B8AF0?style=for-the-badge&logo=windows11&logoColor=white" alt="Download Mew v1.4.8 for Windows" />
 </a>
 
 <br /><br />
@@ -26,7 +26,7 @@ Just fast, calm everyday browsing crafted natively for Windows 10 and 11.
 
 <br />
 
-[Download](#-get-mew-for-windows) · [What Makes Mew Different](#-why-people-switch-to-mew) · [Themes](#-crafted-themes) · [Shortcuts & Gestures](#-built-for-flow) · [Technical Details](#for-developers)
+[Download](#-get-mew-for-windows) · [What Makes Mew Different](#-why-people-switch-to-mew) · [Themes](#-crafted-themes) · [Built for Flow](#-built-for-flow) · [Technical Details](#for-developers)
 
 </div>
 
@@ -91,7 +91,6 @@ Switch palettes in real time across windows, sidebars, and menus inside **Settin
 
 ## ⚡ Built for Flow
 
-- **Laptop Touchpad Gestures:** Swipe left or right with two fingers to go **Back / Forward**, or pull down at the top of a page to **Reload** — complete with subtle edge pills and mouse side-button (`XButton1`/`XButton2`) support.
 - **Command Palette (`Ctrl+Shift+P`):** Jump straight to any open tab, bookmark, history entry, Space, or browser action without lifting your hands off the keyboard.
 - **Only Your Shortcuts on New Tabs:** Start Pages show only the Quick Pins you explicitly add — never unsolicited news cards or random browsing history.
 - **Easy Chrome & Edge Switch:** Bring over your bookmarks and browsing history in seconds from Chrome or Microsoft Edge, or export anytime to standard Netscape HTML.
@@ -104,7 +103,7 @@ Switch palettes in real time across windows, sidebars, and menus inside **Settin
 > Works on **Windows 10 (2004 / Build 19041+)** and **Windows 11 (`x64`)**.
 
 ### Recommended Download
-👉 **[Download `MewBrowserSetup-Standalone-win-x64.exe` (`v1.4.7`)](https://github.com/Panav-Payappagoudar/mew/releases/latest/download/MewBrowserSetup-Standalone-win-x64.exe)**  
+👉 **[Download `MewBrowserSetup-Standalone-win-x64.exe` (`v1.4.8`)](https://github.com/Panav-Payappagoudar/mew/releases/latest/download/MewBrowserSetup-Standalone-win-x64.exe)**  
 One installer with everything included — zero extra runtimes to hunt down.
 
 | Other Options | When to Choose |
