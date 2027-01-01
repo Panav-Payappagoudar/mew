@@ -32,7 +32,7 @@ public sealed record UpdateDownloadVerificationResult(
 
 public static class AppUpdateChecker
 {
-    public const string CurrentAppVersion = "1.4.3";
+    public const string CurrentAppVersion = "1.4.4";
     public const string FallbackReleaseUrl = "https://github.com/Panav-Payappagoudar/mew/releases";
     public const string LatestReleaseApiUrl = "https://api.github.com/repos/Panav-Payappagoudar/mew/releases/latest";
 

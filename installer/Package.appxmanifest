@@ -8,7 +8,7 @@
   <Identity
     Name="MewBrowser.Desktop"
     Publisher="CN=MewBrowser"
-    Version="1.4.3.0"
+    Version="1.4.4.0"
     ProcessorArchitecture="x64" />
 
   <Properties>

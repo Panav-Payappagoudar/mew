@@ -596,13 +596,20 @@
                             HorizontalAlignment="Center"
                             Spacing="18"
                             Margin="24,-40,24,0">
-                            <TextBlock
-                                Text="Mew"
-                                FontSize="26"
-                                FontWeight="SemiBold"
-                                Foreground="{ThemeResource TextPrimaryBrush}"
-                                HorizontalAlignment="Center"
-                                CharacterSpacing="40" />
+                            <StackPanel Spacing="10" HorizontalAlignment="Center">
+                                <Image
+                                    Source="ms-appx:///Assets/Mew.png"
+                                    Width="48"
+                                    Height="48"
+                                    HorizontalAlignment="Center" />
+                                <TextBlock
+                                    Text="Mew"
+                                    FontSize="26"
+                                    FontWeight="SemiBold"
+                                    Foreground="{ThemeResource TextPrimaryBrush}"
+                                    HorizontalAlignment="Center"
+                                    CharacterSpacing="40" />
+                            </StackPanel>
                             <TextBlock
                                 Text="Quiet, lightweight browsing for Windows"
                                 FontSize="13"
