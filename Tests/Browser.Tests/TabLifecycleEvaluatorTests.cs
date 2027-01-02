@@ -89,4 +89,17 @@ public class TabLifecycleEvaluatorTests
         Assert.Equal(1, snap.RendererProcessCount);
         Assert.Equal(3, snap.TotalWebViewProcessCount);
     }
+
+    [Fact]
+    public void Defaults_UseLowMemoryThresholdsOutOfTheBox()
+    {
+        var policy = new TabLifecyclePolicyOptions();
+        Assert.Equal(20, policy.LowMemoryAfterSeconds);
+        Assert.Equal(60, policy.SuspendAfterSeconds);
+        Assert.Equal(4, policy.MaxActiveLiveWebViews);
+
+        var settings = new Browser.Core.Core.BrowserSettings();
+        Assert.Equal(60, settings.SuspensionTimeoutSeconds);
+        Assert.Equal(4, settings.MaxActiveLiveWebViews);
+    }
 }

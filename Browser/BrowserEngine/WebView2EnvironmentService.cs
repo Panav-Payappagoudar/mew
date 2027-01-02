@@ -45,13 +45,15 @@ public sealed class WebView2EnvironmentService : IWebView2EnvironmentService
             {
                 AllowSingleSignOnUsingOSPrimaryAccount = true,
                 AreBrowserExtensionsEnabled = _settings.BrowserExtensionsEnabled,
-                // Keep SmartScreen enabled for security; disable unused Chromium background updater/telemetry services to minimize RAM
+                // Keep SmartScreen + Site Isolation enabled; pool same-site renderers, cap process sprawl, and disable unused background bloat
                 AdditionalBrowserArguments =
                     "--disable-features=TranslateUI,OptimizationHints,MediaEngagementBypassAutoplayPolicies " +
                     "--autoplay-policy=user-gesture-required " +
                     "--disable-component-update " +
                     "--disable-domain-reliability " +
-                    "--disable-sync"
+                    "--disable-sync " +
+                    "--process-per-site " +
+                    "--renderer-process-limit=4"
             };
             if (!string.IsNullOrWhiteSpace(_settings.PreferredLanguage))
             {

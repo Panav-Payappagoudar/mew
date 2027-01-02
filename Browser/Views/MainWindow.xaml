@@ -407,13 +407,14 @@
 
         <!-- Optional Slim Bookmarks Toolbar (Ctrl+Shift+B) -->
         <Border
+            x:Name="BookmarksBarBorder"
+            x:Load="{x:Bind ViewModel.ShowBookmarksBar, Mode=OneWay}"
             Grid.Row="2"
             Height="28"
             Padding="10,0"
             Background="{ThemeResource SidebarBackgroundBrush}"
             BorderBrush="{ThemeResource HairlineBorderBrush}"
-            BorderThickness="0,0,0,1"
-            Visibility="{x:Bind ViewModel.ShowBookmarksBar, Mode=OneWay}">
+            BorderThickness="0,0,0,1">
             <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
                 <ItemsControl ItemsSource="{x:Bind ViewModel.BookmarksBarItems}">
                     <ItemsControl.ItemsPanel>

@@ -92,7 +92,7 @@ public sealed class TabLifecycleCoordinator : IDisposable
 
             var options = new TabLifecyclePolicyOptions(
                 AutoSuspendEnabled: _settings.AutoSuspendBackgroundTabs,
-                LowMemoryAfterSeconds: 30,
+                LowMemoryAfterSeconds: 20,
                 SuspendAfterSeconds: Math.Max(10, _settings.SuspensionTimeoutSeconds),
                 MaxActiveLiveWebViews: Math.Max(2, _settings.MaxActiveLiveWebViews));
 

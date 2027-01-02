@@ -39,6 +39,10 @@ namespace Browser.Views;
 
 public sealed partial class MainWindow : Window
 {
+    // WinUI 3 x:Load codegen emits dataRoot.FindName(...) on the root XAML class,
+    // which Window does not inherit directly from FrameworkElement.
+    internal object? FindName(string name) => (Content as FrameworkElement)?.FindName(name);
+
     private readonly WindowSessionContext _sessionContext;
     private readonly IWebView2EnvironmentService _environmentService;
     private readonly FaviconCacheService _faviconCache;

@@ -20,9 +20,9 @@ public sealed record LifecycleRecommendation(
 
 public sealed record TabLifecyclePolicyOptions(
     bool AutoSuspendEnabled = true,
-    int LowMemoryAfterSeconds = 30,
-    int SuspendAfterSeconds = 300,
-    int MaxActiveLiveWebViews = 8,
+    int LowMemoryAfterSeconds = 20,
+    int SuspendAfterSeconds = 60,
+    int MaxActiveLiveWebViews = 4,
     bool ProtectPinnedTabsFromDiscard = true,
     bool ProtectPinnedTabsFromSuspend = false);
 

@@ -46,6 +46,9 @@ public sealed class WebResourceBlockerService
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Media);
         core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.Other);
 
+        string? cachedDocUrl = null;
+        string? cachedDocHost = null;
+
         TypedEventHandler<CoreWebView2, CoreWebView2WebResourceRequestedEventArgs> handler = (sender, args) =>
         {
             if (!_settings.AdBlockingEnabled)
@@ -63,11 +66,17 @@ public sealed class WebResourceBlockerService
                 return;
             }
 
-            string? docHost = null;
+            string? docHost;
             var docUrl = currentDocumentUrlProvider();
-            if (Uri.TryCreate(docUrl, UriKind.Absolute, out var docUri))
+            if (string.Equals(docUrl, cachedDocUrl, StringComparison.Ordinal))
             {
-                docHost = docUri.Host;
+                docHost = cachedDocHost;
+            }
+            else
+            {
+                docHost = Uri.TryCreate(docUrl, UriKind.Absolute, out var docUri) ? docUri.Host : null;
+                cachedDocUrl = docUrl;
+                cachedDocHost = docHost;
             }
 
             var ctx = new BlockCheckContext(

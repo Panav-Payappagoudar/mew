@@ -122,6 +122,17 @@ public class AdBlockFilterEngineTests
     }
 
     [Fact]
+    public void FilterEngine_IsThirdParty_HandlesSubdomainsAndTwoLabelSuffixes()
+    {
+        Assert.False(FilterEngine.IsThirdParty("cdn.example.com", null));
+        Assert.False(FilterEngine.IsThirdParty("cdn.example.com", "   "));
+        Assert.False(FilterEngine.IsThirdParty("cdn.example.com", "www.example.com"));
+        Assert.False(FilterEngine.IsThirdParty("static.bbc.co.uk.", "news.bbc.co.uk"));
+        Assert.True(FilterEngine.IsThirdParty("ads.tracker.co.uk", "news.bbc.co.uk"));
+        Assert.True(FilterEngine.IsThirdParty("analytics.vendor.net", "shop.example.com"));
+    }
+
+    [Fact]
     public void AppUpdateChecker_ComparesAndValidatesUrlsCorrectly()
     {
         Assert.True(Browser.Core.Utilities.AppUpdateChecker.IsNewerVersion("1.0.0", "v1.1.0"));

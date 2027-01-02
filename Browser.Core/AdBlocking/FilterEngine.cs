@@ -166,7 +166,9 @@ public sealed class FilterEngine
 
     private static bool HostMatchesSuffix(string host, string suffix)
         => string.Equals(host, suffix, StringComparison.OrdinalIgnoreCase) ||
-           host.EndsWith("." + suffix, StringComparison.OrdinalIgnoreCase);
+           (host.Length > suffix.Length &&
+            host[host.Length - suffix.Length - 1] == '.' &&
+            host.AsSpan(host.Length - suffix.Length).Equals(suffix, StringComparison.OrdinalIgnoreCase));
 
     public static bool IsThirdParty(string requestHost, string? documentHost)
     {
@@ -175,23 +177,35 @@ public sealed class FilterEngine
             return false;
         }
 
-        var reqRoot = GetRegistrableDomainApprox(requestHost);
-        var docRoot = GetRegistrableDomainApprox(documentHost);
-        return !string.Equals(reqRoot, docRoot, StringComparison.OrdinalIgnoreCase);
+        var reqRoot = GetRegistrableDomainSpan(requestHost.AsSpan());
+        var docRoot = GetRegistrableDomainSpan(documentHost.AsSpan());
+        return !reqRoot.Equals(docRoot, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string GetRegistrableDomainApprox(string host)
+    private static ReadOnlySpan<char> GetRegistrableDomainSpan(ReadOnlySpan<char> host)
     {
-        var clean = host.Trim('.').ToLowerInvariant();
-        var parts = clean.Split('.');
-        if (parts.Length <= 2) return clean;
+        var clean = host.Trim('.');
+        int lastDot = clean.LastIndexOf('.');
+        if (lastDot < 0) return clean;
 
-        if (parts[^1].Length == 2 && parts[^2] is "co" or "com" or "org" or "net" or "gov" or "edu" && parts.Length >= 3)
+        int prevDot = clean[..lastDot].LastIndexOf('.');
+        if (prevDot < 0) return clean;
+
+        var tld = clean[(lastDot + 1)..];
+        var second = clean[(prevDot + 1)..lastDot];
+        if (tld.Length == 2 &&
+            (second.Equals("co", StringComparison.OrdinalIgnoreCase) ||
+             second.Equals("com", StringComparison.OrdinalIgnoreCase) ||
+             second.Equals("org", StringComparison.OrdinalIgnoreCase) ||
+             second.Equals("net", StringComparison.OrdinalIgnoreCase) ||
+             second.Equals("gov", StringComparison.OrdinalIgnoreCase) ||
+             second.Equals("edu", StringComparison.OrdinalIgnoreCase)))
         {
-            return $"{parts[^3]}.{parts[^2]}.{parts[^1]}";
+            int thirdDot = clean[..prevDot].LastIndexOf('.');
+            return thirdDot < 0 ? clean : clean[(thirdDot + 1)..];
         }
 
-        return $"{parts[^2]}.{parts[^1]}";
+        return clean[(prevDot + 1)..];
     }
 
     private static bool MatchesAnyDomainSuffix(string host, FrozenSet<string> set)
@@ -206,6 +220,25 @@ public sealed class FilterEngine
         }
 
         var span = host.AsSpan().Trim('.');
+        if (set.TryGetAlternateLookup<ReadOnlySpan<char>>(out var lookup))
+        {
+            while (!span.IsEmpty)
+            {
+                if (lookup.TryGetValue(span, out var actualMatch))
+                {
+                    matched = actualMatch;
+                    return true;
+                }
+
+                int dot = span.IndexOf('.');
+                if (dot < 0) break;
+                span = span[(dot + 1)..];
+            }
+
+            matched = string.Empty;
+            return false;
+        }
+
         while (!span.IsEmpty)
         {
             var candidate = span.ToString();

@@ -69,8 +69,8 @@ public sealed class BrowserSettings
     public bool OpenNewTabsAtEnd { get; set; } = true;
     public bool ConfirmCloseMultipleTabs { get; set; } = false;
     public bool AutoSuspendBackgroundTabs { get; set; } = true;
-    public int SuspensionTimeoutSeconds { get; set; } = 300;
-    public int MaxActiveLiveWebViews { get; set; } = 8;
+    public int SuspensionTimeoutSeconds { get; set; } = 60;
+    public int MaxActiveLiveWebViews { get; set; } = 4;
 
     // Search
     public string DefaultSearchEngineId { get; set; } = "google";
@@ -134,8 +134,8 @@ public sealed class BrowserSettings
                 OpenNewTabsAtEnd = true;
                 ConfirmCloseMultipleTabs = false;
                 AutoSuspendBackgroundTabs = true;
-                SuspensionTimeoutSeconds = 300;
-                MaxActiveLiveWebViews = 8;
+                SuspensionTimeoutSeconds = 60;
+                MaxActiveLiveWebViews = 4;
                 break;
             case "search":
                 DefaultSearchEngineId = "google";
